@@ -260,16 +260,41 @@ def _parse_service_choice(text: str, reply_id: str = "") -> str | None:
     return None
 
 
-def _parse_yes_no_choice(text: str, reply_id: str = "") -> str | None:
-    """Strictly match a valid Yes/No/Skip button tap (returns None on invalid/random text)."""
+def _yes_no_buttons_for_question(q_index: int, language_code: str) -> list[dict[str, str]]:
+    """Return Yes/No/Skip buttons tagged with q_index so late/changed taps update the exact question."""
+    base = YES_NO_BUTTONS_BY_LANG.get(language_code, YES_NO_BUTTONS_BY_LANG["en"])
+    suffix_map = {"ans_yes": "yes", "ans_no": "no", "ans_skip": "skip"}
+    return [
+        {"id": f"ans_{q_index}_{suffix_map[b['id']]}", "title": b["title"]}
+        for b in base
+    ]
+
+
+def _parse_yes_no_choice(text: str, reply_id: str = "") -> tuple[int | None, str] | None:
+    """Strictly match a Yes/No/Skip button tap.
+
+    Returns (question_index_or_None, normalized_value) or None on invalid/random text.
+    Supports both new indexed IDs ('ans_2_yes') and legacy IDs ('ans_yes').
+    """
     rid = (reply_id or "").strip().lower()
-    if rid == "ans_yes":
-        return "Yes"
-    if rid == "ans_no":
-        return "No"
-    if rid == "ans_skip":
-        return "Skipped"
+    if rid.startswith("ans_"):
+        parts = rid.split("_")
+        val_map = {"yes": "Yes", "no": "No", "skip": "Skipped"}
+        if len(parts) == 3 and parts[1].isdigit() and parts[2] in val_map:
+            return (int(parts[1]), val_map[parts[2]])
+        if len(parts) == 2 and parts[1] in val_map:
+            return (None, val_map[parts[1]])
     return None
+
+
+def _updated_label(language_code: str, q_num: int, val: str) -> str:
+    if language_code == "hi":
+        v = {"Yes": "हाँ", "No": "नहीं", "Skipped": "स्किप"}.get(val, val)
+        return f"✅ प्रश्न ({q_num}/{len(YES_NO_QUESTIONS)}) का जवाब अपडेट किया गया: *{v}*"
+    if language_code == "hinglish":
+        v = {"Yes": "Haan", "No": "Nahi", "Skipped": "Skip"}.get(val, val)
+        return f"✅ Question ({q_num}/{len(YES_NO_QUESTIONS)}) update ho gaya: *{v}*"
+    return f"✅ Updated question ({q_num}/{len(YES_NO_QUESTIONS)}) to: *{val}*"
 
 
 def _question_text(index: int, language_code: str) -> str:
@@ -476,6 +501,165 @@ class IntakeBot:
                 "email_sent": False,
             }
 
+        rid_lower = (reply_id or "").strip().lower()
+        status = session.get("status", "")
+
+        # --- Handle late / changed button taps cleanly at ANY active step ---
+        # 1) Late Voice Note / Type Note / Skip button tap while already in awaiting_contact (or awaiting_note).
+        if status == "awaiting_contact" and rid_lower in {"note_voice", "note_type", "note_skip"}:
+            self.store.append_message(wa_id, "user", cleaned)
+            if rid_lower in {"note_voice", "note_type"}:
+                mode_prompts = NOTE_MODE_PROMPT_BY_LANG.get(
+                    language_code, NOTE_MODE_PROMPT_BY_LANG["en"]
+                )
+                follow_up = mode_prompts[rid_lower]
+                self.store.append_message(wa_id, "assistant", follow_up)
+                self.store.upsert_session(
+                    wa_id=wa_id,
+                    profile_name=profile_name,
+                    previous_interaction_id=None,
+                    status="awaiting_note",
+                    language=language_code,
+                    service_type=service_type,
+                    q_index=q_index,
+                    answers_json=json.dumps(answers, ensure_ascii=False),
+                )
+                return {
+                    "reply": follow_up,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+            # Re-tapped Skip on note step -> keep awaiting_contact and re-show contact prompt.
+            answers["client_note"] = "Skipped"
+            contact_prompt = CONTACT_PROMPT_BY_LANG.get(
+                language_code, CONTACT_PROMPT_BY_LANG["en"]
+            )
+            self.store.append_message(wa_id, "assistant", contact_prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_contact",
+                language=language_code,
+                service_type=service_type,
+                q_index=q_index,
+                answers_json=json.dumps(answers, ensure_ascii=False),
+            )
+            return {
+                "reply": contact_prompt,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # 2) Late/changed Yes/No/Skip button tap for an EARLIER question while on a later question,
+        #    on Leave a Note, or on Contact Details -> update ONLY that answer and resume where they were!
+        if status in {"awaiting_questions", "awaiting_note", "awaiting_contact"}:
+            parsed_yn = _parse_yes_no_choice(cleaned, reply_id)
+            if parsed_yn is not None:
+                target_idx, target_val = parsed_yn
+                is_earlier_edit = (
+                    (status == "awaiting_questions" and target_idx is not None and target_idx != q_index)
+                    or status in {"awaiting_note", "awaiting_contact"}
+                )
+                if is_earlier_edit and target_idx is not None and 0 <= target_idx < len(YES_NO_QUESTIONS):
+                    self.store.append_message(wa_id, "user", cleaned)
+                    q_key = YES_NO_QUESTIONS[target_idx]["key"]
+                    answers[q_key] = target_val
+                    ack = _updated_label(language_code, target_idx + 1, target_val)
+                    self.store.upsert_session(
+                        wa_id=wa_id,
+                        profile_name=profile_name,
+                        previous_interaction_id=None,
+                        status=status,
+                        language=language_code,
+                        service_type=service_type,
+                        q_index=q_index,
+                        answers_json=json.dumps(answers, ensure_ascii=False),
+                    )
+                    if status == "awaiting_questions":
+                        resume_prompt = _question_text(q_index, language_code)
+                        resume_buttons = _yes_no_buttons_for_question(q_index, language_code)
+                    elif status == "awaiting_note":
+                        resume_prompt, resume_buttons = NOTE_PROMPT_BY_LANG.get(
+                            language_code, NOTE_PROMPT_BY_LANG["en"]
+                        )
+                    else:
+                        resume_prompt = CONTACT_PROMPT_BY_LANG.get(
+                            language_code, CONTACT_PROMPT_BY_LANG["en"]
+                        )
+                        resume_buttons = None
+                    full_reply = f"{ack}\n\n{resume_prompt}"
+                    self.store.append_message(wa_id, "assistant", full_reply)
+                    out: dict[str, Any] = {
+                        "reply": full_reply,
+                        "lead_submitted": False,
+                        "email_sent": False,
+                    }
+                    if resume_buttons:
+                        out["buttons"] = resume_buttons
+                    return out
+                if status in {"awaiting_note", "awaiting_contact"}:
+                    # Legacy un-indexed button tap while past Q5 -> never treat as note or contact details!
+                    if status == "awaiting_note":
+                        resume_prompt, resume_buttons = NOTE_PROMPT_BY_LANG.get(
+                            language_code, NOTE_PROMPT_BY_LANG["en"]
+                        )
+                        return {
+                            "reply": resume_prompt,
+                            "buttons": resume_buttons,
+                            "lead_submitted": False,
+                            "email_sent": False,
+                        }
+                    contact_prompt = CONTACT_PROMPT_BY_LANG.get(
+                        language_code, CONTACT_PROMPT_BY_LANG["en"]
+                    )
+                    return {
+                        "reply": contact_prompt,
+                        "lead_submitted": False,
+                        "email_sent": False,
+                    }
+
+        # 3) Never let a stray Language or Project Type button tap be swallowed as contact details or note.
+        if status in {"awaiting_note", "awaiting_contact"} and (
+            _parse_language_choice(cleaned, reply_id) is not None
+            or _parse_service_choice(cleaned, reply_id) is not None
+        ):
+            picked_lang = _parse_language_choice(cleaned, reply_id)
+            picked_svc = _parse_service_choice(cleaned, reply_id)
+            if picked_lang is not None:
+                language_code = picked_lang
+            if picked_svc is not None:
+                service_type = picked_svc
+            self.store.append_message(wa_id, "user", cleaned)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status=status,
+                language=language_code,
+                service_type=service_type,
+                q_index=q_index,
+                answers_json=json.dumps(answers, ensure_ascii=False),
+            )
+            if status == "awaiting_note":
+                resume_prompt, resume_buttons = NOTE_PROMPT_BY_LANG.get(
+                    language_code, NOTE_PROMPT_BY_LANG["en"]
+                )
+                return {
+                    "reply": resume_prompt,
+                    "buttons": resume_buttons,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+            contact_prompt = CONTACT_PROMPT_BY_LANG.get(
+                language_code, CONTACT_PROMPT_BY_LANG["en"]
+            )
+            return {
+                "reply": contact_prompt,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
         # Step 2: Language picked -> strictly require a Language button tap before proceeding.
         if session.get("status") == "awaiting_lang":
             picked_lang = _parse_language_choice(cleaned, reply_id)
@@ -532,9 +716,7 @@ class IntakeBot:
             service_type = picked_service
             self.store.append_message(wa_id, "user", cleaned)
             q_prompt = _question_text(0, language_code)
-            yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
-                language_code, YES_NO_BUTTONS_BY_LANG["en"]
-            )
+            yn_buttons = _yes_no_buttons_for_question(0, language_code)
             self.store.append_message(wa_id, "assistant", q_prompt)
             self.store.upsert_session(
                 wa_id=wa_id,
@@ -553,15 +735,15 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 3b: Strictly require a Yes/No button tap before advancing to the next question.
+        # Step 3b: Strictly require a Yes/No/Skip button tap before advancing to the next question.
         if session.get("status") == "awaiting_questions":
-            picked_yn = _parse_yes_no_choice(cleaned, reply_id)
-            if picked_yn is None:
+            parsed_yn = _parse_yes_no_choice(cleaned, reply_id)
+            if parsed_yn is None:
                 q_prompt = _question_text(
                     min(max(q_index, 0), len(YES_NO_QUESTIONS) - 1), language_code
                 )
-                yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
-                    language_code, YES_NO_BUTTONS_BY_LANG["en"]
+                yn_buttons = _yes_no_buttons_for_question(
+                    min(max(q_index, 0), len(YES_NO_QUESTIONS) - 1), language_code
                 )
                 prefix = INVALID_CHOICE_PREFIX.get(
                     language_code, INVALID_CHOICE_PREFIX["en"]
@@ -572,6 +754,7 @@ class IntakeBot:
                     "lead_submitted": False,
                     "email_sent": False,
                 }
+            _, picked_yn = parsed_yn
             self.store.append_message(wa_id, "user", cleaned)
             if 0 <= q_index < len(YES_NO_QUESTIONS):
                 q_key = YES_NO_QUESTIONS[q_index]["key"]
@@ -580,9 +763,7 @@ class IntakeBot:
 
             if next_index < len(YES_NO_QUESTIONS):
                 q_prompt = _question_text(next_index, language_code)
-                yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
-                    language_code, YES_NO_BUTTONS_BY_LANG["en"]
-                )
+                yn_buttons = _yes_no_buttons_for_question(next_index, language_code)
                 self.store.append_message(wa_id, "assistant", q_prompt)
                 self.store.upsert_session(
                     wa_id=wa_id,
