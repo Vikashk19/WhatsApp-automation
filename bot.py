@@ -749,6 +749,7 @@ class IntakeBot:
                                 transcript=transcript,
                                 lead_id=lead_id,
                                 leads_dir=self.leads_dir,
+                                client_note=answers.get("client_note", ""),
                             )
                             sheet_sent = bool(notify_result.get("sheet_sent"))
                             email_sent = bool(notify_result.get("email_sent"))

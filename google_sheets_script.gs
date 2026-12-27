@@ -36,6 +36,7 @@ const HEADERS = [
   "Executive Summary",
   "Additional Notes",
   "Conversation Transcript",
+  "Voice Note / Client Note",
 ];
 
 function doPost(e) {
@@ -80,9 +81,19 @@ function doPost(e) {
       data.executive_summary || "",
       data.additional_notes || "",
       data.conversation_transcript || "",
+      data.voice_note || "",
     ]);
 
-    return jsonResponse({ ok: true, row: sheet.getLastRow() });
+    const newRow = sheet.getLastRow();
+    const rowRange = sheet.getRange(newRow, 1, 1, HEADERS.length);
+    rowRange
+      .setFontFamily("Arial")
+      .setFontSize(11)
+      .setVerticalAlignment("top")
+      .setWrap(true);
+    sheet.setRowHeight(newRow, 120);
+
+    return jsonResponse({ ok: true, row: newRow });
   } catch (err) {
     return jsonResponse({ ok: false, error: String(err) });
   }

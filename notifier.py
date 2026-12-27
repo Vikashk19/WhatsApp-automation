@@ -30,6 +30,7 @@ def _build_sheet_row(
     lead: dict[str, Any],
     transcript: str,
     lead_id: int | None = None,
+    client_note: str = "",
 ) -> dict[str, Any]:
     return {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
@@ -51,6 +52,7 @@ def _build_sheet_row(
         "executive_summary": str(lead.get("executive_summary") or ""),
         "additional_notes": str(lead.get("additional_notes") or ""),
         "conversation_transcript": transcript,
+        "voice_note": client_note or "",
     }
 
 
@@ -283,6 +285,7 @@ def notify_team_of_lead(
     transcript: str = "",
     lead_id: int | None = None,
     leads_dir: str = "leads",
+    client_note: str = "",
 ) -> dict[str, Any]:
     """Archive locally, append to Google Sheet (if configured), and optionally email."""
     plain_text = _format_summary_text(wa_id, profile_name, lead, transcript)
@@ -291,7 +294,9 @@ def notify_team_of_lead(
         leads_dir, wa_id, profile_name, lead, transcript, plain_text, html_body
     )
 
-    row_payload = _build_sheet_row(wa_id, profile_name, lead, transcript, lead_id=lead_id)
+    row_payload = _build_sheet_row(
+        wa_id, profile_name, lead, transcript, lead_id=lead_id, client_note=client_note
+    )
     sheet_result = _send_to_google_sheet(row_payload)
     email_sent = _send_optional_email(wa_id, lead, plain_text, html_body)
 
