@@ -1,0 +1,393 @@
+"""FastAPI webhook server connecting Meta WhatsApp Cloud API to the Gemini intake bot."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import os
+from typing import Any
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from bot import IntakeBot
+from store import Store
+
+load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+DB_PATH = os.getenv("DB_PATH", "data/bot.sqlite3")
+LEADS_DIR = os.getenv("LEADS_DIR", "leads")
+
+store = Store(DB_PATH)
+bot = IntakeBot(store=store, leads_dir=LEADS_DIR)
+
+app = FastAPI(title="WhatsApp Website Lead Bot (Gemini API)")
+
+
+def _verify_meta_signature(raw_body: bytes, signature_header: str | None) -> bool:
+    app_secret = os.getenv("WHATSAPP_APP_SECRET", "").strip()
+    if not app_secret:
+        # Signature check is skipped only when WHATSAPP_APP_SECRET is unset (e.g., local dev).
+        return True
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    provided = signature_header.split("=", 1)[1].strip()
+    return hmac.compare_digest(expected, provided)
+
+
+def _log_delivery_statuses(payload: dict[str, Any]) -> None:
+    """Log Meta WhatsApp delivery status events (especially errors) for troubleshooting."""
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value") or {}
+            for st in value.get("statuses") or []:
+                status_val = st.get("status")
+                recipient = st.get("recipient_id")
+                errors = st.get("errors") or []
+                if status_val == "failed" or errors:
+                    logger.error(
+                        "WhatsApp delivery FAILED to %s (id=%s): %s",
+                        recipient,
+                        st.get("id"),
+                        errors,
+                    )
+                else:
+                    logger.info(
+                        "WhatsApp status %s for %s (id=%s)",
+                        status_val,
+                        recipient,
+                        st.get("id"),
+                    )
+
+
+def _extract_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Extract normalized incoming text messages from a Meta WhatsApp webhook payload."""
+    messages_out: list[dict[str, str]] = []
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value") or {}
+            profiles: dict[str, str] = {}
+            for contact in value.get("contacts") or []:
+                wa_id = str(contact.get("wa_id") or "").strip()
+                profile_name = str((contact.get("profile") or {}).get("name") or "").strip()
+                if wa_id and profile_name:
+                    profiles[wa_id] = profile_name
+
+            for msg in value.get("messages") or []:
+                msg_id = str(msg.get("id") or "").strip()
+                wa_id = str(msg.get("from") or "").strip()
+                msg_type = str(msg.get("type") or "").strip()
+                if not (msg_id and wa_id):
+                    continue
+
+                if msg_type == "text":
+                    body = str((msg.get("text") or {}).get("body") or "").strip()
+                elif msg_type == "interactive":
+                    inter = msg.get("interactive") or {}
+                    reply_obj = inter.get("button_reply") or inter.get("list_reply") or {}
+                    body = str(reply_obj.get("title") or "").strip()
+                elif msg_type == "button":
+                    body = str((msg.get("button") or {}).get("text") or "").strip()
+                else:
+                    body = ""
+
+                messages_out.append(
+                    {
+                        "id": msg_id,
+                        "from": wa_id,
+                        "profile_name": profiles.get(wa_id, ""),
+                        "type": msg_type,
+                        "text": body,
+                    }
+                )
+    return messages_out
+
+
+LANGUAGE_BUTTONS = [
+    {"id": "lang_en", "title": "English"},
+    {"id": "lang_hi", "title": "Hindi (हिंदी)"},
+    {"id": "lang_hinglish", "title": "Hinglish"},
+]
+
+
+def _whatsapp_request_params(token: str) -> dict[str, str]:
+    app_secret = os.getenv("WHATSAPP_APP_SECRET", "").strip()
+    if not app_secret:
+        return {}
+    return {
+        "appsecret_proof": hmac.new(
+            app_secret.encode("utf-8"),
+            token.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+    }
+
+
+async def _send_whatsapp_text(to_wa_id: str, text: str) -> None:
+    token = os.getenv("WHATSAPP_TOKEN", "").strip()
+    phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    graph_version = os.getenv("WHATSAPP_GRAPH_VERSION", "v21.0").strip() or "v21.0"
+
+    if not (token and phone_number_id):
+        logger.warning(
+            "WhatsApp credentials missing (WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID). "
+            "Would send to %s: %s",
+            to_wa_id,
+            text,
+        )
+        return
+
+    # Keep replies safely under WhatsApp's 4,096-character limit per text message.
+    chunks = [text[i : i + 3800] for i in range(0, len(text), 3800)] or [text]
+    url = f"https://graph.facebook.com/{graph_version}/{phone_number_id}/messages"
+    params = _whatsapp_request_params(token)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        for chunk in chunks:
+            payload = {
+                "messaging_product": "whatsapp",
+                "to": to_wa_id,
+                "type": "text",
+                "text": {"preview_url": False, "body": chunk},
+            }
+            resp = await client.post(url, headers=headers, params=params, json=payload)
+            if resp.status_code >= 400:
+                logger.error(
+                    "Meta WhatsApp send failed (%s): %s", resp.status_code, resp.text
+                )
+            else:
+                logger.info(
+                    "Meta WhatsApp send accepted (%s): %s", resp.status_code, resp.text
+                )
+
+
+async def _send_whatsapp_buttons(
+    to_wa_id: str, body_text: str, buttons: list[dict[str, str]]
+) -> None:
+    """Send native WhatsApp interactive reply buttons (max 3 buttons, 20-char titles)."""
+    token = os.getenv("WHATSAPP_TOKEN", "").strip()
+    phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    graph_version = os.getenv("WHATSAPP_GRAPH_VERSION", "v21.0").strip() or "v21.0"
+
+    if not (token and phone_number_id):
+        logger.warning(
+            "WhatsApp credentials missing. Would send buttons to %s: %s %s",
+            to_wa_id,
+            body_text,
+            buttons,
+        )
+        return
+
+    url = f"https://graph.facebook.com/{graph_version}/{phone_number_id}/messages"
+    params = _whatsapp_request_params(token)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to_wa_id,
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": body_text[:1024]},
+            "action": {
+                "buttons": [
+                    {
+                        "type": "reply",
+                        "reply": {"id": b["id"], "title": b["title"][:20]},
+                    }
+                    for b in buttons[:3]
+                ]
+            },
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, headers=headers, params=params, json=payload)
+        if resp.status_code >= 400:
+            logger.error(
+                "Meta WhatsApp button send failed (%s): %s", resp.status_code, resp.text
+            )
+            await _send_whatsapp_text(to_wa_id, body_text)
+        else:
+            logger.info(
+                "Meta WhatsApp buttons accepted (%s): %s", resp.status_code, resp.text
+            )
+
+
+async def _process_incoming_message(msg: dict[str, str]) -> None:
+    msg_id = msg["id"]
+    wa_id = msg["from"]
+    profile_name = msg["profile_name"] or None
+    text = msg["text"]
+
+    if not store.mark_message_seen(msg_id, wa_id):
+        logger.info("Skipping duplicate WhatsApp message %s", msg_id)
+        return
+
+    if not text:
+        await _send_whatsapp_text(
+            wa_id,
+            "Thanks for messaging us! Please send a quick text describing your business "
+            "and the website you'd like to build so I can help get things started.",
+        )
+        return
+
+    try:
+        result = bot.handle_message(wa_id=wa_id, user_text=text, profile_name=profile_name)
+        buttons = result.get("buttons")
+        if buttons:
+            await _send_whatsapp_buttons(wa_id, result["reply"], buttons)
+        elif result.get("send_language_buttons"):
+            await _send_whatsapp_buttons(wa_id, result["reply"], LANGUAGE_BUTTONS)
+        else:
+            await _send_whatsapp_text(wa_id, result["reply"])
+    except Exception:
+        logger.exception("Error processing WhatsApp message %s from %s", msg_id, wa_id)
+        await _send_whatsapp_text(
+            wa_id,
+            "Sorry, I ran into a temporary issue. Please try sending your message again in a moment.",
+        )
+
+
+def _require_admin(x_admin_key: str | None) -> None:
+    """Protect admin/debug endpoints when exposed publicly."""
+    admin_key = os.getenv("ADMIN_API_KEY", "").strip()
+    env = os.getenv("ENV", "development").strip().lower()
+    if admin_key:
+        if not x_admin_key or not hmac.compare_digest(x_admin_key.strip(), admin_key):
+            raise HTTPException(status_code=401, detail="Invalid or missing X-Admin-Key.")
+    elif env == "production":
+        raise HTTPException(status_code=404, detail="Not found.")
+
+
+@app.get("/", response_class=HTMLResponse)
+async def home() -> str:
+    business = os.getenv("BUSINESS_NAME", "Solvr Tech").strip() or "Solvr Tech"
+    return f"""<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{business} — Websites &amp; Mobile Apps</title>
+  </head>
+  <body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:680px;margin:60px auto;padding:0 20px;color:#0f172a;line-height:1.6">
+    <h1 style="margin-bottom:8px">{business}</h1>
+    <p style="font-size:18px;color:#334155;margin-top:0">Custom websites and mobile apps for businesses, medical shops, clinics, and professional firms.</p>
+    <p>Reach out to us on WhatsApp to share your project requirements — our automated assistant gathers your preferences in English, Hindi, or Hinglish and connects you directly with our team.</p>
+    <p style="margin-top:32px;font-size:14px;color:#64748b"><a href="/privacy" style="color:#2563eb">Privacy Policy</a> · <a href="/health" style="color:#2563eb">Status</a></p>
+  </body>
+</html>"""
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+async def privacy() -> str:
+    business = os.getenv("BUSINESS_NAME", "Solvr Tech").strip() or "Solvr Tech"
+    return f"""<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Privacy Policy — {business}</title>
+  </head>
+  <body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;color:#0f172a;line-height:1.6">
+    <h1>Privacy Policy — {business}</h1>
+    <p><strong>Effective date:</strong> December 2026</p>
+    <p>{business} operates a WhatsApp Business assistant to help prospective clients share requirements for website and mobile app projects.</p>
+    <h2>Information We Collect</h2>
+    <ul>
+      <li>Your WhatsApp phone number and display name when you message us.</li>
+      <li>Project preferences and contact details you voluntarily submit (such as name, business name, city, email, or preferred callback time).</li>
+    </ul>
+    <h2>How We Use It</h2>
+    <p>We use this information solely to respond to your inquiry, prepare a project summary for our team, and contact you about your requested website or mobile app. We do not sell your personal information to third parties.</p>
+    <h2>Data Deletion &amp; Contact</h2>
+    <p>To request deletion of your conversation data or lead record, simply reply <strong>delete my data</strong> on our WhatsApp Business number or contact the {business} team directly.</p>
+  </body>
+</html>"""
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/leads")
+async def list_leads(
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    return {"leads": store.list_leads()}
+
+
+@app.get("/webhook", response_class=PlainTextResponse)
+async def verify_webhook(
+    hub_mode: str | None = Query(default=None, alias="hub.mode"),
+    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
+) -> str:
+    expected_token = os.getenv("WHATSAPP_VERIFY_TOKEN", "").strip()
+    if (
+        hub_mode == "subscribe"
+        and expected_token
+        and hub_verify_token == expected_token
+        and hub_challenge is not None
+    ):
+        logger.info("Meta WhatsApp webhook verified successfully.")
+        return hub_challenge
+    raise HTTPException(status_code=403, detail="Webhook verification failed.")
+
+
+@app.post("/webhook")
+async def receive_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    x_hub_signature_256: str | None = Header(default=None, alias="X-Hub-Signature-256"),
+) -> dict[str, str]:
+    raw_body = await request.body()
+    if not _verify_meta_signature(raw_body, x_hub_signature_256):
+        raise HTTPException(status_code=403, detail="Invalid X-Hub-Signature-256 signature.")
+
+    payload = await request.json()
+    _log_delivery_statuses(payload)
+    for msg in _extract_messages(payload):
+        background_tasks.add_task(_process_incoming_message, msg)
+
+    # Always return 200 quickly so Meta does not retry the webhook.
+    return {"status": "accepted"}
+
+
+class TestChatRequest(BaseModel):
+    wa_id: str = Field(default="test-919999999999", description="Simulated WhatsApp phone ID")
+    profile_name: str | None = Field(default="Test Client")
+    message: str
+
+
+@app.post("/test-chat")
+async def test_chat(
+    req: TestChatRequest,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    """Local/admin endpoint to test the Gemini intake flow without connecting Meta."""
+    _require_admin(x_admin_key)
+    return bot.handle_message(
+        wa_id=req.wa_id,
+        user_text=req.message,
+        profile_name=req.profile_name,
+    )

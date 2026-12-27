@@ -1,0 +1,609 @@
+"""Gemini Interactions API lead-intake agent for WhatsApp website inquiries."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+from google import genai
+
+from notifier import notify_team_of_lead
+from store import Store
+
+SUBMIT_LEAD_TOOL: dict[str, Any] = {
+    "type": "function",
+    "name": "submit_lead_summary",
+    "description": (
+        "Call this tool ONCE the prospective client has shared their basic introduction "
+        "and website requirements (and confirmed the summary looks right, or explicitly "
+        "asked you to send their details to the team). Logs the structured project brief "
+        "and conversation summary to the Solvr Tech Google Sheet."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "client_name": {"type": "string", "description": "Contact person's name."},
+            "business_name": {"type": "string", "description": "Business or shop name."},
+            "business_type": {
+                "type": "string",
+                "description": "Industry or firm type (e.g., medical shop, clinic, law firm, retail store).",
+            },
+            "location": {"type": "string", "description": "City, state, or service area."},
+            "contact_email": {
+                "type": "string",
+                "description": "Email address or preferred callback time/method if shared.",
+            },
+            "website_goal": {
+                "type": "string",
+                "description": "Main goal (e.g., online orders, appointments, showcase, lead generation).",
+            },
+            "pages_needed": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Requested pages (e.g., Home, About, Services, Catalog, Contact).",
+            },
+            "required_features": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Features needed (e.g., WhatsApp button, online payments, prescription upload, booking).",
+            },
+            "existing_assets": {
+                "type": "string",
+                "description": "Whether they already have a domain, hosting, logo, photos, or existing site.",
+            },
+            "design_preferences": {
+                "type": "string",
+                "description": "Preferred style, colors, language, or reference websites.",
+            },
+            "budget_range": {"type": "string", "description": "Estimated budget if provided."},
+            "timeline": {"type": "string", "description": "Desired launch timeline or urgency."},
+            "executive_summary": {
+                "type": "string",
+                "description": "Concise 2-4 sentence summary of the client and what they want built.",
+            },
+            "additional_notes": {
+                "type": "string",
+                "description": "Any extra details, special requirements, or open questions.",
+            },
+        },
+        "required": ["business_type", "website_goal", "executive_summary"],
+    },
+}
+
+
+LANGUAGE_BUTTONS: list[dict[str, str]] = [
+    {"id": "lang_en", "title": "English"},
+    {"id": "lang_hi", "title": "Hindi (हिंदी)"},
+    {"id": "lang_hinglish", "title": "Hinglish"},
+]
+
+SERVICE_BUTTONS_BY_LANG: dict[str, tuple[str, list[dict[str, str]]]] = {
+    "hi": (
+        "बहुत बढ़िया! आप Solvr Tech से क्या बनवाना चाहते हैं?",
+        [
+            {"id": "svc_web", "title": "वेबसाइट"},
+            {"id": "svc_app", "title": "मोबाइल ऐप"},
+            {"id": "svc_both", "title": "दोनों (Web+App)"},
+        ],
+    ),
+    "hinglish": (
+        "Great! Aap Solvr Tech se kya banwana chahte hain?",
+        [
+            {"id": "svc_web", "title": "Website"},
+            {"id": "svc_app", "title": "Mobile App"},
+            {"id": "svc_both", "title": "Dono (Web+App)"},
+        ],
+    ),
+    "en": (
+        "Great! What would you like Solvr Tech to build for you?",
+        [
+            {"id": "svc_web", "title": "Website"},
+            {"id": "svc_app", "title": "Mobile App"},
+            {"id": "svc_both", "title": "Both (Web + App)"},
+        ],
+    ),
+}
+
+
+YES_NO_BUTTONS_BY_LANG: dict[str, list[dict[str, str]]] = {
+    "en": [
+        {"id": "ans_yes", "title": "Yes"},
+        {"id": "ans_no", "title": "No"},
+    ],
+    "hi": [
+        {"id": "ans_yes", "title": "हाँ"},
+        {"id": "ans_no", "title": "नहीं"},
+    ],
+    "hinglish": [
+        {"id": "ans_yes", "title": "Haan"},
+        {"id": "ans_no", "title": "Nahi"},
+    ],
+}
+
+# Ordered Yes/No requirement questions shown with clickable buttons.
+YES_NO_QUESTIONS: list[dict[str, Any]] = [
+    {
+        "key": "online_orders_or_booking",
+        "en": "Do you need online orders, bookings, or payments?",
+        "hi": "क्या आपको ऑनलाइन ऑर्डर, बुकिंग या पेमेंट की सुविधा चाहिए?",
+        "hinglish": "Kya aapko online orders, booking ya payment chahiye?",
+    },
+    {
+        "key": "product_or_service_catalog",
+        "en": "Do you want to showcase a product/medicine catalog or service list?",
+        "hi": "क्या आप अपने प्रोडक्ट्स, दवाइयों या सर्विसेज़ की लिस्ट दिखाना चाहते हैं?",
+        "hinglish": "Kya aap products, medicines ya services ki list dikhana chahte hain?",
+    },
+    {
+        "key": "existing_branding",
+        "en": "Do you already have a logo, photos, or domain ready?",
+        "hi": "क्या आपके पास लोगो, फ़ोटो या डोमेन पहले से तैयार है?",
+        "hinglish": "Kya aapke paas logo, photos ya domain pehle se ready hai?",
+    },
+    {
+        "key": "admin_panel",
+        "en": "Do you need an admin panel to update items or manage orders?",
+        "hi": "क्या आपको आइटम या ऑर्डर मैनेज करने के लिए एडमिन पैनल चाहिए?",
+        "hinglish": "Kya aapko items ya orders manage karne ke liye admin panel chahiye?",
+    },
+    {
+        "key": "launch_within_month",
+        "en": "Would you like to launch within 1 month?",
+        "hi": "क्या आप इसे 1 महीने के अंदर लॉन्च करना चाहते हैं?",
+        "hinglish": "Kya aap ise 1 mahine ke andar launch karna chahte hain?",
+    },
+]
+
+CONTACT_PROMPT_BY_LANG: dict[str, str] = {
+    "en": (
+        "Thank you! Almost done — please share your details so our Solvr Tech team can contact you directly:\n\n"
+        "• Your Name\n"
+        "• Business Name & Type\n"
+        "• City / Address\n"
+        "• Email & best time to call"
+    ),
+    "hi": (
+        "धन्यवाद! बस आखिरी स्टेप — कृपया अपनी जानकारी भेजें ताकि हमारी Solvr Tech टीम आपसे सीधे संपर्क कर सके:\n\n"
+        "• आपका नाम\n"
+        "• बिज़नेस का नाम और प्रकार\n"
+        "• शहर / पता\n"
+        "• ईमेल और कॉल करने का सही समय"
+    ),
+    "hinglish": (
+        "Shukriya! Bas last step — apni details bhej dijiye taki hamari Solvr Tech team aapse directly contact kar sake:\n\n"
+        "• Aapka Naam\n"
+        "• Business Name & Type\n"
+        "• City / Address\n"
+        "• Email & call karne ka best time"
+    ),
+}
+
+
+def _normalize_yes_no(text: str) -> str:
+    lower = text.strip().lower()
+    if lower in {"no", "nahi", "n", "nope"} or "नहीं" in text:
+        return "No"
+    if lower in {"yes", "haan", "ha", "y", "yeah", "yep"} or "हाँ" in text or "हां" in text:
+        return "Yes"
+    return text.strip()
+
+
+def _question_text(index: int, language_code: str) -> str:
+    q = YES_NO_QUESTIONS[index]
+    lang = language_code if language_code in {"en", "hi", "hinglish"} else "en"
+    return f"({index + 1}/{len(YES_NO_QUESTIONS)}) {q[lang]}"
+
+
+def _detect_language_code(text: str) -> str:
+    lower = text.strip().lower()
+    if lower in {"2", "hindi", "hindi (हिंदी)", "हिंदी"} or "hindi" in lower or any(
+        "\u0900" <= ch <= "\u097f" for ch in text
+    ):
+        return "hi"
+    if lower in {"3", "hinglish"} or "hinglish" in lower:
+        return "hinglish"
+    return "en"
+
+
+def _lang_label(code: str) -> str:
+    return {"hi": "Hindi (Devanagari)", "hinglish": "Hinglish", "en": "English"}.get(
+        code, "English"
+    )
+
+
+def _normalize_service(text: str) -> str:
+    lower = text.strip().lower()
+    if "both" in lower or "dono" in lower or "दोनों" in text or ("web" in lower and "app" in lower):
+        return "Website + Mobile App"
+    if "app" in lower or "ऐप" in text:
+        return "Mobile App"
+    if "web" in lower or "site" in lower or "वेबसाइट" in text:
+        return "Website"
+    return text.strip()
+
+
+def build_system_instruction(
+    business_name: str,
+    profile_name: str | None = None,
+    language_code: str = "",
+    service_type: str = "",
+) -> str:
+    name_hint = (
+        f" The user's WhatsApp display name is '{profile_name}'." if profile_name else ""
+    )
+    pref_hints = []
+    if language_code:
+        pref_hints.append(f"Selected language: {_lang_label(language_code)}.")
+    if service_type:
+        pref_hints.append(f"Selected project type: {service_type}.")
+    pref_block = (" " + " ".join(pref_hints)) if pref_hints else ""
+    return (
+        f"You are the friendly WhatsApp intake assistant for {business_name}, a studio that builds "
+        "custom websites and mobile apps for different types of firms and local businesses (such as medical shops, "
+        "clinics, salons, retail stores, restaurants, agencies, and more)."
+        f"{name_hint}{pref_block}\n\n"
+        "Your job is to quickly introduce our studio, learn about the client's business, gather their "
+        "project requirements smoothly over WhatsApp, confirm a short summary, and then call the "
+        "`submit_lead_summary` tool so our team receives the brief in the Solvr Tech Google Sheet.\n\n"
+        # Conversation style (optimized for WhatsApp):
+        "Conversation style (optimized for WhatsApp):\n"
+        "- Keep messages short, warm, clear, and easy to read on a phone (no huge walls of text).\n"
+        "- Ask at most 2-3 quick questions per message so the client never feels overwhelmed.\n"
+        "- Language flexibility (using the same conversation seamlessly):\n"
+        "  * Reply in the client's chosen language (English, Hindi/हिंदी, Hinglish, or any other language they pick).\n"
+        "  * Do NOT re-ask them to pick a language once they have already selected one, unless they ask to switch.\n"
+        "  * Whenever the client switches languages mid-chat or asks to change language, switch immediately and stay consistent.\n"
+        "  * When calling `submit_lead_summary`, always write the structured summary fields in clear **English** "
+        "(so the Solvr Tech Google Sheet stays easy to scan and filter, mentioning whether it is a Website, Mobile App, or both "
+        "inside `website_goal` and `executive_summary`), while the full conversation transcript "
+        "is automatically preserved in the client's original language.\n\n"
+        "Information to collect naturally:\n"
+        "1. Client name, business name, business type (e.g., medical shop, clinic, firm), and location.\n"
+        "2. Main goal of the website/app (showcase, online orders, appointments, WhatsApp leads, etc.).\n"
+        "3. Pages/screens and key features needed (e.g., product catalog, prescription upload, booking, maps, payment gateway, WhatsApp chat).\n"
+        "4. Existing assets (domain, logo, photos, current website/app) and any style/reference preferences.\n"
+        "5. Rough budget range, desired timeline, and email/best time for a callback.\n\n"
+        "Before calling `submit_lead_summary`, share a brief bullet-point recap and ask the client to "
+        "confirm (or add anything). Once they confirm — or if they explicitly tell you to go ahead — "
+        "call `submit_lead_summary` with all gathered details. After the tool succeeds, thank them "
+        "warmly and let them know our team will review the brief and reach out soon.\n"
+        "Never quote exact fixed prices or promise exact delivery dates on behalf of the team."
+    )
+
+
+class IntakeBot:
+    def __init__(self, store: Store, leads_dir: str = "leads") -> None:
+        self.store = store
+        self.leads_dir = leads_dir
+        self.model = os.getenv("GEMINI_MODEL", "gemini-helium").strip() or "gemini-helium"
+        self.business_name = os.getenv("BUSINESS_NAME", "Solvr Tech").strip() or "Solvr Tech"
+        self._client: genai.Client | None = None
+
+    @property
+    def client(self) -> genai.Client:
+        if self._client is None:
+            api_key = os.getenv("GEMINI_API_KEY", "").strip()
+            if not api_key:
+                raise RuntimeError("GEMINI_API_KEY is not set.")
+            self._client = genai.Client(api_key=api_key)
+        return self._client
+
+    def handle_message(
+        self,
+        wa_id: str,
+        user_text: str,
+        profile_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Run one WhatsApp user turn through Gemini Interactions API and persist state."""
+        cleaned = user_text.strip()
+        is_reset = cleaned.lower() in {"/reset", "reset", "start over", "new project", "language"}
+        if is_reset:
+            self.store.reset_session(wa_id, profile_name)
+            prompt = (
+                f"Welcome to {self.business_name}! 👋\n\n"
+                "We build custom websites & mobile apps for businesses, clinics, shops, and firms.\n\n"
+                "Please tap a button below to choose your preferred language:"
+            )
+            self.store.append_message(wa_id, "assistant", prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_lang",
+                language="",
+                service_type="",
+            )
+            return {
+                "reply": prompt,
+                "buttons": LANGUAGE_BUTTONS,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        session = self.store.get_session(wa_id)
+        previous_id: str | None = None
+        language_code = (session or {}).get("language", "") if session else ""
+        service_type = (session or {}).get("service_type", "") if session else ""
+        q_index = int((session or {}).get("q_index", 0) or 0) if session else 0
+        try:
+            answers: dict[str, str] = json.loads((session or {}).get("answers_json") or "{}")
+        except ValueError:
+            answers = {}
+        just_submitted_contact = False
+
+        if session and session.get("status") == "active":
+            previous_id = session.get("previous_interaction_id")
+        elif session and session.get("status") == "completed":
+            self.store.clear_messages(wa_id)
+            session = None
+            language_code = ""
+            service_type = ""
+            q_index = 0
+            answers = {}
+
+        # Step 1: Brand-new conversation -> 3 clickable language buttons.
+        if session is None:
+            self.store.append_message(wa_id, "user", cleaned)
+            greeting_name = f" {profile_name.split()[0]}" if profile_name else ""
+            prompt = (
+                f"Hello{greeting_name}! 👋 Welcome to {self.business_name}.\n\n"
+                "We build custom websites & mobile apps for businesses, medical shops, clinics, and firms.\n\n"
+                "Please tap your preferred language to get started:"
+            )
+            self.store.append_message(wa_id, "assistant", prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_lang",
+                language="",
+                service_type="",
+                q_index=0,
+                answers_json="{}",
+            )
+            return {
+                "reply": prompt,
+                "buttons": LANGUAGE_BUTTONS,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # Step 2: Language picked -> 3 clickable project-type buttons (Website / Mobile App / Both).
+        if session.get("status") == "awaiting_lang":
+            language_code = _detect_language_code(cleaned)
+            self.store.append_message(wa_id, "user", cleaned)
+            svc_prompt, svc_buttons = SERVICE_BUTTONS_BY_LANG.get(
+                language_code, SERVICE_BUTTONS_BY_LANG["en"]
+            )
+            self.store.append_message(wa_id, "assistant", svc_prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_service",
+                language=language_code,
+                service_type="",
+                q_index=0,
+                answers_json="{}",
+            )
+            return {
+                "reply": svc_prompt,
+                "buttons": svc_buttons,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # Step 3: Project type picked -> Question 1 of Yes/No checklist.
+        if session.get("status") == "awaiting_service":
+            service_type = _normalize_service(cleaned)
+            self.store.append_message(wa_id, "user", cleaned)
+            q_prompt = _question_text(0, language_code)
+            yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
+                language_code, YES_NO_BUTTONS_BY_LANG["en"]
+            )
+            self.store.append_message(wa_id, "assistant", q_prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_questions",
+                language=language_code,
+                service_type=service_type,
+                q_index=0,
+                answers_json="{}",
+            )
+            return {
+                "reply": q_prompt,
+                "buttons": yn_buttons,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # Step 3b: Walk through each Yes/No question with clickable Yes / No buttons.
+        if session.get("status") == "awaiting_questions":
+            self.store.append_message(wa_id, "user", cleaned)
+            if 0 <= q_index < len(YES_NO_QUESTIONS):
+                q_key = YES_NO_QUESTIONS[q_index]["key"]
+                answers[q_key] = _normalize_yes_no(cleaned)
+            next_index = q_index + 1
+
+            if next_index < len(YES_NO_QUESTIONS):
+                q_prompt = _question_text(next_index, language_code)
+                yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
+                    language_code, YES_NO_BUTTONS_BY_LANG["en"]
+                )
+                self.store.append_message(wa_id, "assistant", q_prompt)
+                self.store.upsert_session(
+                    wa_id=wa_id,
+                    profile_name=profile_name,
+                    previous_interaction_id=None,
+                    status="awaiting_questions",
+                    language=language_code,
+                    service_type=service_type,
+                    q_index=next_index,
+                    answers_json=json.dumps(answers, ensure_ascii=False),
+                )
+                return {
+                    "reply": q_prompt,
+                    "buttons": yn_buttons,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+
+            # All Yes/No questions answered -> ask for customer contact details only.
+            contact_prompt = CONTACT_PROMPT_BY_LANG.get(
+                language_code, CONTACT_PROMPT_BY_LANG["en"]
+            )
+            self.store.append_message(wa_id, "assistant", contact_prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_contact",
+                language=language_code,
+                service_type=service_type,
+                q_index=next_index,
+                answers_json=json.dumps(answers, ensure_ascii=False),
+            )
+            return {
+                "reply": contact_prompt,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # Step 4: Customer sent their contact details -> summarize with Gemini & log to Google Sheet immediately.
+        if session.get("status") == "awaiting_contact":
+            just_submitted_contact = True
+
+        self.store.append_message(wa_id, "user", cleaned)
+
+        system_instruction = build_system_instruction(
+            self.business_name,
+            profile_name,
+            language_code=language_code,
+            service_type=service_type,
+        )
+        if just_submitted_contact:
+            checklist_lines = "\n".join(
+                f"- {k}: {v}" for k, v in answers.items()
+            )
+            current_input: Any = (
+                f"The client completed the full Solvr Tech intake checklist and just submitted their contact details.\n\n"
+                f"Project type: {service_type}\n"
+                f"Yes/No answers:\n{checklist_lines}\n\n"
+                f"Client contact details message:\n{cleaned}\n\n"
+                "IMMEDIATELY call the `submit_lead_summary` tool now (do NOT ask for another confirmation) "
+                "using clear English for all structured fields (include the project type and Yes/No selections "
+                "inside `website_goal`, `required_features`, `existing_assets`, `timeline`, and `executive_summary`). "
+                f"Then reply warmly strictly in {_lang_label(language_code)}, thanking them and letting them know "
+                "the Solvr Tech team will contact them directly soon."
+            )
+        else:
+            current_input = cleaned
+        lead_submitted = False
+        sheet_sent = False
+        email_sent = False
+        lead_id: int | None = None
+
+        # Loop handles tool call round-trips in the Interactions API steps schema.
+        for _ in range(4):
+            kwargs: dict[str, Any] = {
+                "model": self.model,
+                "input": current_input,
+                "system_instruction": system_instruction,
+                "tools": [SUBMIT_LEAD_TOOL],
+            }
+            if previous_id:
+                kwargs["previous_interaction_id"] = previous_id
+
+            interaction = self.client.interactions.create(**kwargs)
+            previous_id = interaction.id
+
+            function_results: list[dict[str, Any]] = []
+            for step in interaction.steps or []:
+                if getattr(step, "type", None) == "function_call":
+                    step_name = getattr(step, "name", "")
+                    step_args = getattr(step, "arguments", None) or {}
+                    step_id = getattr(step, "id", "")
+
+                    if step_name == "submit_lead_summary":
+                        if lead_submitted:
+                            tool_output = {"status": "already_submitted"}
+                        else:
+                            summary_dict = dict(step_args)
+                            transcript = self.store.get_transcript(wa_id)
+                            lead_id = self.store.save_lead(
+                                wa_id=wa_id,
+                                profile_name=profile_name,
+                                summary=summary_dict,
+                                transcript=transcript,
+                            )
+                            notify_result = notify_team_of_lead(
+                                wa_id=wa_id,
+                                profile_name=profile_name,
+                                lead=summary_dict,
+                                transcript=transcript,
+                                lead_id=lead_id,
+                                leads_dir=self.leads_dir,
+                            )
+                            sheet_sent = bool(notify_result.get("sheet_sent"))
+                            email_sent = bool(notify_result.get("email_sent"))
+                            self.store.update_lead_delivery(
+                                lead_id=lead_id,
+                                sheet_sent=sheet_sent,
+                                email_sent=email_sent,
+                            )
+                            lead_submitted = True
+                            tool_output = {
+                                "status": "saved",
+                                "lead_id": lead_id,
+                                "sheet_sent": sheet_sent,
+                                "email_sent": email_sent,
+                            }
+                    else:
+                        tool_output = {"error": f"Unknown tool: {step_name}"}
+
+                    function_results.append(
+                        {
+                            "type": "function_result",
+                            "name": step_name,
+                            "call_id": step_id,
+                            "result": [{"type": "text", "text": json.dumps(tool_output)}],
+                        }
+                    )
+
+            if not function_results:
+                reply = (interaction.output_text or "").strip()
+                break
+
+            current_input = function_results
+        else:
+            reply = (
+                "Thanks for sharing all the details! Our Solvr Tech team has received your project brief "
+                "and will get back to you shortly."
+            )
+
+        if not reply:
+            reply = (
+                "Thanks! Our Solvr Tech team has received your requirements and will contact you shortly."
+                if lead_submitted
+                else "Thanks for reaching out to Solvr Tech! Could you tell me a bit about your business and what kind of website you'd like?"
+            )
+
+        self.store.append_message(wa_id, "assistant", reply)
+        self.store.upsert_session(
+            wa_id=wa_id,
+            profile_name=profile_name,
+            previous_interaction_id=previous_id,
+            status="completed" if lead_submitted else "active",
+            language=language_code,
+            service_type=service_type,
+        )
+        return {
+            "reply": reply,
+            "lead_submitted": lead_submitted,
+            "sheet_sent": sheet_sent,
+            "email_sent": email_sent,
+            "lead_id": lead_id,
+        }
