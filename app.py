@@ -92,8 +92,17 @@ def _extract_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                     continue
 
                 reply_id = ""
+                media_id = ""
+                media_mime = ""
                 if msg_type == "text":
                     body = str((msg.get("text") or {}).get("body") or "").strip()
+                elif msg_type == "audio":
+                    audio_obj = msg.get("audio") or {}
+                    media_id = str(audio_obj.get("id") or "").strip()
+                    raw_mime = str(audio_obj.get("mime_type") or "audio/ogg").strip()
+                    # Strip codec parameters like "audio/ogg; codecs=opus" for Gemini inline audio.
+                    media_mime = raw_mime.split(";", 1)[0].strip() or "audio/ogg"
+                    body = ""
                 elif msg_type == "interactive":
                     inter = msg.get("interactive") or {}
                     reply_obj = inter.get("button_reply") or inter.get("list_reply") or {}
@@ -113,6 +122,8 @@ def _extract_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                         "type": msg_type,
                         "text": body,
                         "reply_id": reply_id,
+                        "media_id": media_id,
+                        "media_mime": media_mime,
                     }
                 )
     return messages_out
@@ -235,21 +246,70 @@ async def _send_whatsapp_buttons(
             )
 
 
+async def _download_whatsapp_media(media_id: str, fallback_mime: str = "audio/ogg") -> tuple[bytes, str]:
+    """Download incoming WhatsApp media (e.g., voice notes) from Meta Graph API."""
+    token = os.getenv("WHATSAPP_TOKEN", "").strip()
+    graph_version = os.getenv("WHATSAPP_GRAPH_VERSION", "v21.0").strip() or "v21.0"
+    if not token:
+        raise RuntimeError("WHATSAPP_TOKEN is not configured.")
+
+    meta_url = f"https://graph.facebook.com/{graph_version}/{media_id}"
+    headers = {"Authorization": f"Bearer {token}"}
+    params = _whatsapp_request_params(token)
+
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        meta_resp = await client.get(meta_url, headers=headers, params=params)
+        if meta_resp.status_code >= 400:
+            raise RuntimeError(f"Meta media lookup failed ({meta_resp.status_code}): {meta_resp.text}")
+        meta_data = meta_resp.json()
+        download_url = str(meta_data.get("url") or "").strip()
+        mime_type = str(meta_data.get("mime_type") or fallback_mime).split(";", 1)[0].strip() or fallback_mime
+        if not download_url:
+            raise RuntimeError("Meta media response missing download URL.")
+
+        file_resp = await client.get(download_url, headers=headers)
+        if file_resp.status_code >= 400:
+            raise RuntimeError(f"Meta media download failed ({file_resp.status_code})")
+        return file_resp.content, mime_type
+
+
 async def _process_incoming_message(msg: dict[str, str]) -> None:
     msg_id = msg["id"]
     wa_id = msg["from"]
     profile_name = msg["profile_name"] or None
     text = msg["text"]
+    media_id = msg.get("media_id", "")
+    media_mime = msg.get("media_mime", "audio/ogg")
 
     if not store.mark_message_seen(msg_id, wa_id):
         logger.info("Skipping duplicate WhatsApp message %s", msg_id)
         return
 
+    if not text and media_id and msg.get("type") == "audio":
+        try:
+            audio_bytes, resolved_mime = await _download_whatsapp_media(media_id, media_mime)
+            transcript = bot.transcribe_voice_note(audio_bytes, resolved_mime)
+            if transcript:
+                text = f"[Voice note]: {transcript}"
+                logger.info("Transcribed voice note from %s (%d chars)", wa_id, len(transcript))
+            else:
+                await _send_whatsapp_text(
+                    wa_id,
+                    "Sorry, I couldn't clearly hear that voice note. Please try again or type your message.",
+                )
+                return
+        except Exception:
+            logger.exception("Failed to process voice note %s from %s", media_id, wa_id)
+            await _send_whatsapp_text(
+                wa_id,
+                "Sorry, I couldn't process that voice note right now. Please type your message instead.",
+            )
+            return
+
     if not text:
         await _send_whatsapp_text(
             wa_id,
-            "Thanks for messaging us! Please send a quick text describing your business "
-            "and the website you'd like to build so I can help get things started.",
+            "Thanks for messaging us! Please send a quick text or voice note so I can help get things started.",
         )
         return
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from typing import Any
@@ -110,15 +111,36 @@ YES_NO_BUTTONS_BY_LANG: dict[str, list[dict[str, str]]] = {
     "en": [
         {"id": "ans_yes", "title": "Yes"},
         {"id": "ans_no", "title": "No"},
+        {"id": "ans_skip", "title": "Skip"},
     ],
     "hi": [
         {"id": "ans_yes", "title": "हाँ"},
         {"id": "ans_no", "title": "नहीं"},
+        {"id": "ans_skip", "title": "स्किप करें"},
     ],
     "hinglish": [
         {"id": "ans_yes", "title": "Haan"},
         {"id": "ans_no", "title": "Nahi"},
+        {"id": "ans_skip", "title": "Skip"},
     ],
+}
+
+NOTE_PROMPT_BY_LANG: dict[str, tuple[str, list[dict[str, str]]]] = {
+    "en": (
+        "Would you like to leave a note or mention any special requirement? "
+        "Please type your note, send a *voice note* 🎤, or tap *Skip*.",
+        [{"id": "note_skip", "title": "Skip"}],
+    ),
+    "hi": (
+        "क्या आप कोई नोट या खास ज़रूरत बताना चाहते हैं? "
+        "कृपया नीचे लिखें, *वॉइस नोट* 🎤 भेजें, या *स्किप करें* पर टैप करें।",
+        [{"id": "note_skip", "title": "स्किप करें"}],
+    ),
+    "hinglish": (
+        "Kya aap koi note ya special requirement batana chahte hain? "
+        "Apna note neeche type karein, *voice note* 🎤 bhejein, ya *Skip* par tap karein.",
+        [{"id": "note_skip", "title": "Skip"}],
+    ),
 }
 
 # Ordered Yes/No requirement questions shown with clickable buttons.
@@ -212,12 +234,14 @@ def _parse_service_choice(text: str, reply_id: str = "") -> str | None:
 
 
 def _parse_yes_no_choice(text: str, reply_id: str = "") -> str | None:
-    """Strictly match a valid Yes/No button tap (returns None on invalid/random text)."""
+    """Strictly match a valid Yes/No/Skip button tap (returns None on invalid/random text)."""
     rid = (reply_id or "").strip().lower()
     if rid == "ans_yes":
         return "Yes"
     if rid == "ans_no":
         return "No"
+    if rid == "ans_skip":
+        return "Skipped"
     return None
 
 
@@ -320,6 +344,29 @@ class IntakeBot:
                 raise RuntimeError("GEMINI_API_KEY is not set.")
             self._client = genai.Client(api_key=api_key)
         return self._client
+
+    def transcribe_voice_note(self, audio_bytes: bytes, mime_type: str = "audio/ogg") -> str:
+        """Transcribe a WhatsApp voice note using Gemini inline audio input."""
+        clean_mime = (mime_type or "audio/ogg").split(";", 1)[0].strip() or "audio/ogg"
+        interaction = self.client.interactions.create(
+            model=self.model,
+            input=[
+                {
+                    "type": "text",
+                    "text": (
+                        "Transcribe this WhatsApp voice note accurately in its original spoken language "
+                        "(English, Hindi, Hinglish, or whatever language the speaker uses). "
+                        "Return ONLY the clean transcript text with no extra commentary."
+                    ),
+                },
+                {
+                    "type": "audio",
+                    "data": base64.b64encode(audio_bytes).decode("utf-8"),
+                    "mime_type": clean_mime,
+                },
+            ],
+        )
+        return (interaction.output_text or "").strip()
 
     def handle_message(
         self,
@@ -527,7 +574,33 @@ class IntakeBot:
                     "email_sent": False,
                 }
 
-            # All Yes/No questions answered -> ask for customer contact details only.
+            # All Yes/No/Skip questions answered -> ask to Leave a Note (with Skip button) in chosen language.
+            note_prompt, note_buttons = NOTE_PROMPT_BY_LANG.get(
+                language_code, NOTE_PROMPT_BY_LANG["en"]
+            )
+            self.store.append_message(wa_id, "assistant", note_prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_note",
+                language=language_code,
+                service_type=service_type,
+                q_index=next_index,
+                answers_json=json.dumps(answers, ensure_ascii=False),
+            )
+            return {
+                "reply": note_prompt,
+                "buttons": note_buttons,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # Step 4: Leave a Note (free text OR tap Skip) -> then ask for customer contact details.
+        if session.get("status") == "awaiting_note":
+            is_note_skip = (reply_id or "").strip().lower() == "note_skip"
+            self.store.append_message(wa_id, "user", cleaned)
+            answers["client_note"] = "Skipped" if is_note_skip else cleaned
             contact_prompt = CONTACT_PROMPT_BY_LANG.get(
                 language_code, CONTACT_PROMPT_BY_LANG["en"]
             )
@@ -539,7 +612,7 @@ class IntakeBot:
                 status="awaiting_contact",
                 language=language_code,
                 service_type=service_type,
-                q_index=next_index,
+                q_index=q_index,
                 answers_json=json.dumps(answers, ensure_ascii=False),
             )
             return {
@@ -548,7 +621,7 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 4: Customer sent their contact details -> summarize with Gemini & log to Google Sheet immediately.
+        # Step 5: Customer sent their contact details -> summarize with Gemini & log to Google Sheet immediately.
         if session.get("status") == "awaiting_contact":
             just_submitted_contact = True
 
@@ -561,17 +634,20 @@ class IntakeBot:
             service_type=service_type,
         )
         if just_submitted_contact:
+            client_note = answers.get("client_note", "Skipped")
             checklist_lines = "\n".join(
-                f"- {k}: {v}" for k, v in answers.items()
+                f"- {k}: {v}" for k, v in answers.items() if k != "client_note"
             )
             current_input: Any = (
                 f"The client completed the full Solvr Tech intake checklist and just submitted their contact details.\n\n"
                 f"Project type: {service_type}\n"
-                f"Yes/No answers:\n{checklist_lines}\n\n"
+                f"Question answers (Yes/No/Skipped):\n{checklist_lines}\n"
+                f"Client note: {client_note}\n\n"
                 f"Client contact details message:\n{cleaned}\n\n"
                 "IMMEDIATELY call the `submit_lead_summary` tool now (do NOT ask for another confirmation) "
-                "using clear English for all structured fields (include the project type and Yes/No selections "
-                "inside `website_goal`, `required_features`, `existing_assets`, `timeline`, and `executive_summary`). "
+                "using clear English for all structured fields (include the project type and Yes/No/Skipped selections "
+                "inside `website_goal`, `required_features`, `existing_assets`, `timeline`, and `executive_summary`, "
+                "and include the translated client note — if not Skipped — inside `additional_notes`). "
                 f"Then reply warmly strictly in {_lang_label(language_code)}, thanking them and letting them know "
                 "the Solvr Tech team will contact them directly soon."
             )
