@@ -128,19 +128,46 @@ YES_NO_BUTTONS_BY_LANG: dict[str, list[dict[str, str]]] = {
 NOTE_PROMPT_BY_LANG: dict[str, tuple[str, list[dict[str, str]]]] = {
     "en": (
         "Would you like to leave a note or mention any special requirement? "
-        "Please type your note, send a *voice note* 🎤, or tap *Skip*.",
-        [{"id": "note_skip", "title": "Skip"}],
+        "Choose how you'd like to share it:",
+        [
+            {"id": "note_voice", "title": "Voice Note"},
+            {"id": "note_type", "title": "Type Note"},
+            {"id": "note_skip", "title": "Skip"},
+        ],
     ),
     "hi": (
         "क्या आप कोई नोट या खास ज़रूरत बताना चाहते हैं? "
-        "कृपया नीचे लिखें, *वॉइस नोट* 🎤 भेजें, या *स्किप करें* पर टैप करें।",
-        [{"id": "note_skip", "title": "स्किप करें"}],
+        "चुनें कि आप कैसे भेजना चाहते हैं:",
+        [
+            {"id": "note_voice", "title": "वॉइस नोट"},
+            {"id": "note_type", "title": "लिखकर भेजें"},
+            {"id": "note_skip", "title": "स्किप करें"},
+        ],
     ),
     "hinglish": (
         "Kya aap koi note ya special requirement batana chahte hain? "
-        "Apna note neeche type karein, *voice note* 🎤 bhejein, ya *Skip* par tap karein.",
-        [{"id": "note_skip", "title": "Skip"}],
+        "Choose karein aap kaise bhejna chahte hain:",
+        [
+            {"id": "note_voice", "title": "Voice Note"},
+            {"id": "note_type", "title": "Type Karein"},
+            {"id": "note_skip", "title": "Skip"},
+        ],
     ),
+}
+
+NOTE_MODE_PROMPT_BY_LANG: dict[str, dict[str, str]] = {
+    "en": {
+        "note_voice": "Sure! Please record and send your voice note now 🎤",
+        "note_type": "Sure! Please type your note or special requirement now ✍️",
+    },
+    "hi": {
+        "note_voice": "जी बिल्कुल! कृपया अब अपना वॉइस नोट रिकॉर्ड करके भेजें 🎤",
+        "note_type": "जी बिल्कुल! कृपया अब अपना नोट या खास ज़रूरत लिखकर भेजें ✍️",
+    },
+    "hinglish": {
+        "note_voice": "Bilkul! Kripya ab apna voice note record karke bhejein 🎤",
+        "note_type": "Bilkul! Kripya ab apna note ya special requirement type karke bhejein ✍️",
+    },
 }
 
 # Ordered Yes/No requirement questions shown with clickable buttons.
@@ -596,9 +623,33 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 4: Leave a Note (free text OR tap Skip) -> then ask for customer contact details.
+        # Step 4: Leave a Note — supports Voice Note / Type Note / Skip buttons (or direct input).
         if session.get("status") == "awaiting_note":
-            is_note_skip = (reply_id or "").strip().lower() == "note_skip"
+            rid = (reply_id or "").strip().lower()
+            if rid in {"note_voice", "note_type"}:
+                mode_prompts = NOTE_MODE_PROMPT_BY_LANG.get(
+                    language_code, NOTE_MODE_PROMPT_BY_LANG["en"]
+                )
+                follow_up = mode_prompts[rid]
+                self.store.append_message(wa_id, "user", cleaned)
+                self.store.append_message(wa_id, "assistant", follow_up)
+                self.store.upsert_session(
+                    wa_id=wa_id,
+                    profile_name=profile_name,
+                    previous_interaction_id=None,
+                    status="awaiting_note",
+                    language=language_code,
+                    service_type=service_type,
+                    q_index=q_index,
+                    answers_json=json.dumps(answers, ensure_ascii=False),
+                )
+                return {
+                    "reply": follow_up,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+
+            is_note_skip = rid == "note_skip"
             self.store.append_message(wa_id, "user", cleaned)
             answers["client_note"] = "Skipped" if is_note_skip else cleaned
             contact_prompt = CONTACT_PROMPT_BY_LANG.get(
