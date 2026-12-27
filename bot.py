@@ -180,13 +180,45 @@ CONTACT_PROMPT_BY_LANG: dict[str, str] = {
 }
 
 
-def _normalize_yes_no(text: str) -> str:
-    lower = text.strip().lower()
-    if lower in {"no", "nahi", "n", "nope"} or "नहीं" in text:
-        return "No"
-    if lower in {"yes", "haan", "ha", "y", "yeah", "yep"} or "हाँ" in text or "हां" in text:
+INVALID_CHOICE_PREFIX: dict[str, str] = {
+    "en": "Please choose one of the options below so we can proceed to the next step.",
+    "hi": "कृपया अगले स्टेप पर जाने के लिए नीचे दिए गए विकल्पों में से एक चुनें।",
+    "hinglish": "Please neeche diye options mein se ek choose karein taki hum next step par ja sakein.",
+}
+
+
+def _parse_language_choice(text: str, reply_id: str = "") -> str | None:
+    """Strictly match a valid Language button tap (returns None on invalid/random text)."""
+    rid = (reply_id or "").strip().lower()
+    if rid == "lang_en":
+        return "en"
+    if rid == "lang_hi":
+        return "hi"
+    if rid == "lang_hinglish":
+        return "hinglish"
+    return None
+
+
+def _parse_service_choice(text: str, reply_id: str = "") -> str | None:
+    """Strictly match a valid Project Type button tap (returns None on invalid/random text)."""
+    rid = (reply_id or "").strip().lower()
+    if rid == "svc_web":
+        return "Website"
+    if rid == "svc_app":
+        return "Mobile App"
+    if rid == "svc_both":
+        return "Website + Mobile App"
+    return None
+
+
+def _parse_yes_no_choice(text: str, reply_id: str = "") -> str | None:
+    """Strictly match a valid Yes/No button tap (returns None on invalid/random text)."""
+    rid = (reply_id or "").strip().lower()
+    if rid == "ans_yes":
         return "Yes"
-    return text.strip()
+    if rid == "ans_no":
+        return "No"
+    return None
 
 
 def _question_text(index: int, language_code: str) -> str:
@@ -294,6 +326,7 @@ class IntakeBot:
         wa_id: str,
         user_text: str,
         profile_name: str | None = None,
+        reply_id: str = "",
     ) -> dict[str, Any]:
         """Run one WhatsApp user turn through Gemini Interactions API and persist state."""
         cleaned = user_text.strip()
@@ -369,9 +402,21 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 2: Language picked -> 3 clickable project-type buttons (Website / Mobile App / Both).
+        # Step 2: Language picked -> strictly require a Language button tap before proceeding.
         if session.get("status") == "awaiting_lang":
-            language_code = _detect_language_code(cleaned)
+            picked_lang = _parse_language_choice(cleaned, reply_id)
+            if picked_lang is None:
+                retry_prompt = (
+                    f"{INVALID_CHOICE_PREFIX['en']}\n\n"
+                    "Please tap your preferred language:"
+                )
+                return {
+                    "reply": retry_prompt,
+                    "buttons": LANGUAGE_BUTTONS,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+            language_code = picked_lang
             self.store.append_message(wa_id, "user", cleaned)
             svc_prompt, svc_buttons = SERVICE_BUTTONS_BY_LANG.get(
                 language_code, SERVICE_BUTTONS_BY_LANG["en"]
@@ -394,9 +439,23 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 3: Project type picked -> Question 1 of Yes/No checklist.
+        # Step 3: Project type picked -> strictly require a Project Type button tap before Q1.
         if session.get("status") == "awaiting_service":
-            service_type = _normalize_service(cleaned)
+            picked_service = _parse_service_choice(cleaned, reply_id)
+            if picked_service is None:
+                svc_prompt, svc_buttons = SERVICE_BUTTONS_BY_LANG.get(
+                    language_code, SERVICE_BUTTONS_BY_LANG["en"]
+                )
+                prefix = INVALID_CHOICE_PREFIX.get(
+                    language_code, INVALID_CHOICE_PREFIX["en"]
+                )
+                return {
+                    "reply": f"{prefix}\n\n{svc_prompt}",
+                    "buttons": svc_buttons,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+            service_type = picked_service
             self.store.append_message(wa_id, "user", cleaned)
             q_prompt = _question_text(0, language_code)
             yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
@@ -420,12 +479,29 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 3b: Walk through each Yes/No question with clickable Yes / No buttons.
+        # Step 3b: Strictly require a Yes/No button tap before advancing to the next question.
         if session.get("status") == "awaiting_questions":
+            picked_yn = _parse_yes_no_choice(cleaned, reply_id)
+            if picked_yn is None:
+                q_prompt = _question_text(
+                    min(max(q_index, 0), len(YES_NO_QUESTIONS) - 1), language_code
+                )
+                yn_buttons = YES_NO_BUTTONS_BY_LANG.get(
+                    language_code, YES_NO_BUTTONS_BY_LANG["en"]
+                )
+                prefix = INVALID_CHOICE_PREFIX.get(
+                    language_code, INVALID_CHOICE_PREFIX["en"]
+                )
+                return {
+                    "reply": f"{prefix}\n\n{q_prompt}",
+                    "buttons": yn_buttons,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
             self.store.append_message(wa_id, "user", cleaned)
             if 0 <= q_index < len(YES_NO_QUESTIONS):
                 q_key = YES_NO_QUESTIONS[q_index]["key"]
-                answers[q_key] = _normalize_yes_no(cleaned)
+                answers[q_key] = picked_yn
             next_index = q_index + 1
 
             if next_index < len(YES_NO_QUESTIONS):

@@ -91,14 +91,17 @@ def _extract_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                 if not (msg_id and wa_id):
                     continue
 
+                reply_id = ""
                 if msg_type == "text":
                     body = str((msg.get("text") or {}).get("body") or "").strip()
                 elif msg_type == "interactive":
                     inter = msg.get("interactive") or {}
                     reply_obj = inter.get("button_reply") or inter.get("list_reply") or {}
                     body = str(reply_obj.get("title") or "").strip()
+                    reply_id = str(reply_obj.get("id") or "").strip()
                 elif msg_type == "button":
                     body = str((msg.get("button") or {}).get("text") or "").strip()
+                    reply_id = str((msg.get("button") or {}).get("payload") or "").strip()
                 else:
                     body = ""
 
@@ -109,6 +112,7 @@ def _extract_messages(payload: dict[str, Any]) -> list[dict[str, str]]:
                         "profile_name": profiles.get(wa_id, ""),
                         "type": msg_type,
                         "text": body,
+                        "reply_id": reply_id,
                     }
                 )
     return messages_out
@@ -250,7 +254,12 @@ async def _process_incoming_message(msg: dict[str, str]) -> None:
         return
 
     try:
-        result = bot.handle_message(wa_id=wa_id, user_text=text, profile_name=profile_name)
+        result = bot.handle_message(
+            wa_id=wa_id,
+            user_text=text,
+            profile_name=profile_name,
+            reply_id=msg.get("reply_id", ""),
+        )
         buttons = result.get("buttons")
         if buttons:
             await _send_whatsapp_buttons(wa_id, result["reply"], buttons)
