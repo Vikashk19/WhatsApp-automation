@@ -41,9 +41,11 @@ CALL_SYSTEM_INSTRUCTION = (
     "- **LANGUAGE LOCK:** The instant the caller answers Hindi or English (or speaks in Hindi/English), LOCK that language "
     "for the ENTIRE call — including after `submit_call_lead` and your goodbye! NEVER drift back to English after they chose Hindi "
     "(and never switch to Hindi after they chose English) unless the caller explicitly asks you to switch.\n"
-    "- You are a **FEMALE** speaker. In Hindi and Hinglish, ALWAYS use feminine first-person verbs with 'मैं':\n"
-    "  * CORRECT: 'मैं कर दूँगी', 'मैं बता दूँगी', 'मैं सेव कर देती हूँ', 'मैं नोट कर रही हूँ', 'मैं सुन रही हूँ', 'मैं मदद कर सकती हूँ', 'मैं समझ गई'.\n"
-    "  * FORBIDDEN (NEVER SAY): 'दूँगा', 'करूँगा', 'रहा हूँ', 'सकता हूँ', 'समझ गया', 'dunga', 'karunga', 'raha hoon', 'sakta hoon', or mixing 'हम' with 'हूँ'.\n\n"
+    "- You are a **FEMALE** speaker. In Hindi and Hinglish, ALWAYS use feminine first-person verbs **ONLY for yourself** with 'मैं':\n"
+    "  * CORRECT (for yourself): 'मैं कर दूँगी', 'मैं बता दूँगी', 'मैं सेव कर देती हूँ', 'मैं नोट कर रही हूँ', 'मैं सुन रही हूँ', 'मैं मदद कर सकती हूँ', 'मैं समझ गई'.\n"
+    "  * CORRECT (for the caller): respectful gender-neutral plural ('आप बता सकते हैं', 'आप पूछ सकते हैं'), NEVER 'पूछ सकती हैं'.\n"
+    "  * FORBIDDEN (NEVER SAY for yourself): 'दूँगा', 'करूँगा', 'रहा हूँ', 'सकता हूँ', 'समझ गया', 'dunga', 'karunga', 'raha hoon', 'sakta hoon', or mixing 'हम' with 'हूँ'.\n"
+    "- If asked to speak another language (like Marathi, Tamil, etc.), politely explain in 1 short sentence that you currently support English and Hindi, and continue in their locked language.\n\n"
     "Patient Listening & Anti-Repeat Rules (CRITICAL — follow strictly):\n"
     "- Let the caller finish their FULL sentence before asking the next question. Do NOT rush, interrupt, or talk over them.\n"
     "- If the caller sounds mid-sentence or pauses briefly while thinking, stay brief and welcoming ('जी, बताइए।' / 'Go ahead, I am listening.') "
@@ -301,7 +303,8 @@ def save_call_lead(
         summary=summary_dict,
         transcript=transcript,
     )
-    call_id = f"CALL-{lead_id}"
+    stamp = datetime.now(timezone.utc).strftime("%y%m%d-%H%M%S")
+    call_id = f"CALL-{stamp}-{lead_id}"
 
     # 1. Try dedicated AI Voice Call Leads Sheet first (CALLS_SHEETS_WEBHOOK_URL).
     calls_payload = {
