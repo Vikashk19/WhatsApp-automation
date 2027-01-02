@@ -976,7 +976,7 @@ BROWSER_CALL_HTML = r"""<!doctype html>
             <span class="bar"></span>
           </div>
         </div>
-        <div class="stage-label" id="stageLabel">Choose language &amp; tap <strong>Start Call</strong></div>
+        <div class="stage-label" id="stageLabel">Tap <strong>Start Call</strong> — choose English or हिन्दी by voice</div>
       </div>
 
       <div class="save-bar" id="saveBar">
