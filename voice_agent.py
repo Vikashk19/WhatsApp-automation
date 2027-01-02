@@ -1835,12 +1835,30 @@ async function startCall() {
   stageLabel.innerHTML = t('stageReq');
 
   try {
-    const sResp = await fetchWithTimeout('/call/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ language: 'auto' }),
-    }, 15000);
-    if (!sResp.ok) throw new Error('Session failed: ' + (await sResp.text()));
+    let sResp;
+    for (let tryIdx = 1; tryIdx <= 2; tryIdx++) {
+      try {
+        sResp = await fetchWithTimeout('/call/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ language: 'auto' }),
+        }, 28000);
+        break;
+      } catch (fetchErr) {
+        if (tryIdx < 2 && (fetchErr.name === 'AbortError' || /abort|network/i.test(fetchErr.message || ''))) {
+          diag('Session fetch interrupted, retrying once...');
+          await new Promise(r => setTimeout(r, 800));
+          continue;
+        }
+        throw fetchErr;
+      }
+    }
+    if (!sResp.ok) {
+      const errTxt = await sResp.text();
+      let cleanErr = errTxt;
+      try { const ej = JSON.parse(errTxt); if (ej && ej.detail) cleanErr = ej.detail; } catch {}
+      throw new Error(cleanErr || ('Session failed: HTTP ' + sResp.status));
+    }
     const sess = await sResp.json();
     interactionId = sess.interaction_id;
     authToken = sess.auth_token;
@@ -1877,7 +1895,7 @@ async function startCall() {
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': authToken },
         body: JSON.stringify({ offer_sdp: offer.sdp }),
       },
-      15000
+      25000
     );
     if (!webrtcResp.ok) throw new Error('WebRTC handshake failed: ' + (await webrtcResp.text()));
     const { answer_sdp } = await webrtcResp.json();
@@ -1892,9 +1910,13 @@ async function startCall() {
     maybeSendGreeting();
     diag('WebRTC connected');
   } catch (err) {
-    diag('Start err: ' + err.message);
+    const isAbort = err && (err.name === 'AbortError' || /fetch is aborted|aborted/i.test(err.message || ''));
+    const friendlyMsg = isAbort
+      ? 'Connection timed out while waking the server. Please tap Start Call again.'
+      : (err.message || 'Unable to start call.');
+    diag('Start err: ' + (err.message || err));
     setStatus('Error', 'error');
-    setSaveBanner('error', err.message, false);
+    setSaveBanner('error', friendlyMsg, false);
     endCall(false);
   }
 }
