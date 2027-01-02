@@ -10,7 +10,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-COPY app.py bot.py notifier.py store.py marketing.py voice_agent.py ./
+COPY app.py bot.py notifier.py store.py marketing.py voice_agent.py phone_utils.py ./
 
 RUN mkdir -p /app/data /app/leads
 
