@@ -648,21 +648,21 @@ BROWSER_CALL_HTML = r"""<!doctype html>
       background:
         radial-gradient(ellipse at 35% 45%, rgba(251, 146, 60, 0.36), transparent 52%),
         radial-gradient(ellipse at 60% 35%, rgba(192, 132, 252, 0.62), rgba(99, 102, 241, 0.36) 45%, transparent 72%);
-      opacity: calc(0.10 + var(--ai-energy) * 0.85 + var(--snap-flash) * 0.6);
+      opacity: calc(0.10 + var(--ai-energy) * 0.85 + var(--snap-flash) * 0.12);
       transform: translate3d(calc(var(--ai-energy) * -42px), calc(var(--ai-energy) * 34px), 0)
-        scale(calc(0.94 + var(--ai-energy) * 0.36 + var(--snap-flash) * 0.18)) rotate(-12deg);
+        scale(calc(0.94 + var(--ai-energy) * 0.36)) rotate(-12deg);
     }
     .leak-streak {
       width: 90vw; height: 22vh; top: 10%; left: 5%;
-      background: linear-gradient(105deg, transparent 8%, rgba(56, 189, 248, 0.28) 32%, rgba(192, 132, 252, 0.42) 52%, rgba(251, 191, 36, 0.32) 68%, transparent 92%);
+      background: linear-gradient(105deg, transparent 8%, rgba(56, 189, 248, 0.28) 32%, rgba(192, 132, 252, 0.42) 52%, rgba(251, 191, 36, 0.22) 68%, transparent 92%);
       filter: blur(54px);
-      opacity: calc(0.03 + var(--voice-energy) * 0.72 + var(--snap-flash) * 0.75);
+      opacity: calc(0.03 + var(--voice-energy) * 0.72 + var(--snap-flash) * 0.14);
       transform: translateY(calc(var(--voice-energy) * -14px)) scaleX(calc(0.9 + var(--voice-energy) * 0.18));
     }
     .leak-user {
       width: 68vw; height: 50vw; max-width: 800px; max-height: 580px; bottom: -18%; left: -14%;
       background: radial-gradient(ellipse at 45% 45%, rgba(52, 211, 153, 0.58), rgba(34, 211, 238, 0.36) 46%, transparent 74%);
-      opacity: calc(0.08 + var(--user-energy) * 0.85 + var(--snap-flash) * 0.4);
+      opacity: calc(0.08 + var(--user-energy) * 0.85 + var(--snap-flash) * 0.08);
       transform: translate3d(calc(var(--user-energy) * 44px), calc(var(--user-energy) * -28px), 0)
         scale(calc(0.92 + var(--user-energy) * 0.38)) rotate(10deg);
     }
@@ -691,7 +691,8 @@ BROWSER_CALL_HTML = r"""<!doctype html>
       transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
     }
     .shell.snapping-out {
-      opacity: 0; transform: scale(0.985); filter: blur(4px); pointer-events: none;
+      opacity: 0 !important; transform: scale(0.985); filter: blur(6px); pointer-events: none;
+      transition: opacity 0.12s ease, transform 0.18s ease, filter 0.14s ease;
     }
 
     .card {
@@ -1102,6 +1103,7 @@ const textDecoder = new TextDecoder('utf-8');
 
 let currentLang = 'en';
 let isSnapping = false;
+let lastAutoLangSwitchAt = 0;
 let pc = null, dc = null, localStream = null, remoteStream = null;
 let interactionId = null, authToken = null;
 let audioCtx = null, userAnalyser = null, aiAnalyser = null, rafId = null;
@@ -1161,7 +1163,7 @@ function applyLanguageText(lang) {
   }
 }
 
-/* ==================== Pure-Canvas Thanos Snap Particle Engine ==================== */
+/* ==================== Pure-Canvas Grey Dust Vortex (Turn to Dust -> Revolve Once -> Rebuild) ==================== */
 function renderCardSnapshot(rect, dpr, lang) {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(rect.width * dpr));
@@ -1176,74 +1178,71 @@ function renderCardSnapshot(rect, dpr, lang) {
     ctx.arcTo(x, y, x + rw, y, r); ctx.closePath();
   };
 
-  // Frosted outer shell
   rr(0, 0, w, h, 28);
   const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, lang === 'hi' ? 'rgba(42, 32, 74, 0.92)' : 'rgba(22, 34, 62, 0.92)');
-  bg.addColorStop(0.55, 'rgba(15, 23, 42, 0.88)');
-  bg.addColorStop(1, lang === 'hi' ? 'rgba(58, 32, 54, 0.90)' : 'rgba(19, 34, 58, 0.90)');
+  bg.addColorStop(0, 'rgba(65, 70, 78, 0.92)');
+  bg.addColorStop(0.5, 'rgba(42, 46, 54, 0.90)');
+  bg.addColorStop(1, 'rgba(30, 33, 39, 0.92)');
   ctx.fillStyle = bg; ctx.fill();
-  ctx.lineWidth = 1.6;
-  const br = ctx.createLinearGradient(0, 0, w, h);
-  br.addColorStop(0, 'rgba(255,255,255,0.48)');
-  br.addColorStop(0.5, lang === 'hi' ? 'rgba(251,191,36,0.55)' : 'rgba(56,189,248,0.5)');
-  br.addColorStop(1, lang === 'hi' ? 'rgba(192,132,252,0.58)' : 'rgba(52,211,153,0.45)');
-  ctx.strokeStyle = br; ctx.stroke();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(209, 213, 219, 0.50)';
+  ctx.stroke();
 
-  // Header & ST badge
+  // Header & badge
   rr(24, 24, 34, 34, 12);
-  ctx.fillStyle = 'rgba(99,102,241,0.55)'; ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui,sans-serif'; ctx.fillText('ST', 32, 46);
+  ctx.fillStyle = 'rgba(156, 163, 175, 0.55)'; ctx.fill();
+  ctx.fillStyle = '#e5e7eb'; ctx.font = 'bold 13px system-ui,sans-serif'; ctx.fillText('ST', 32, 46);
   ctx.font = '600 16px system-ui,sans-serif'; ctx.fillText(I18N[lang].title, 68, 40);
-  ctx.fillStyle = 'rgba(203,213,225,0.85)'; ctx.font = '11px system-ui,sans-serif'; ctx.fillText(I18N[lang].sub, 68, 56);
+  ctx.fillStyle = 'rgba(209, 213, 219, 0.65)'; ctx.font = '11px system-ui,sans-serif'; ctx.fillText(I18N[lang].sub, 68, 56);
 
   // Language bar
   rr(24, 72, w - 48, 38, 14);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fill();
-  rr(w - 156, 77, 126, 28, 14);
-  ctx.fillStyle = lang === 'hi' ? 'rgba(192,132,252,0.55)' : 'rgba(56,189,248,0.5)'; ctx.fill();
+  ctx.fillStyle = 'rgba(156, 163, 175, 0.16)'; ctx.fill();
 
   // Orb stage
   const stageY = 122, stageH = 166;
   rr(24, stageY, w - 48, stageH, 22);
-  ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
+  ctx.fillStyle = 'rgba(107, 114, 128, 0.18)'; ctx.fill();
   const cx = w / 2, cy = stageY + 72;
-  const og = ctx.createRadialGradient(cx, cy, 6, cx, cy, 64);
-  og.addColorStop(0, lang === 'hi' ? 'rgba(251,191,36,0.92)' : 'rgba(165,180,252,0.92)');
-  og.addColorStop(0.55, lang === 'hi' ? 'rgba(192,132,252,0.62)' : 'rgba(56,189,248,0.58)');
-  og.addColorStop(1, 'rgba(15,23,42,0)');
-  ctx.fillStyle = og; ctx.beginPath(); ctx.arc(cx, cy, 64, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff';
-  for (let i = -2; i <= 2; i++) { rr(cx + i * 8 - 2, cy - 10, 4, 20, 2); ctx.fill(); }
+  const og = ctx.createRadialGradient(cx, cy, 6, cx, cy, 62);
+  og.addColorStop(0, 'rgba(229, 231, 235, 0.90)');
+  og.addColorStop(0.55, 'rgba(156, 163, 175, 0.52)');
+  og.addColorStop(1, 'rgba(75, 85, 99, 0)');
+  ctx.fillStyle = og; ctx.beginPath(); ctx.arc(cx, cy, 62, 0, Math.PI * 2); ctx.fill();
 
   // Controls
   const btnY = stageY + stageH + 14;
   rr(24, btnY, (w - 68) * 0.43, 42, 14);
-  ctx.fillStyle = 'rgba(16,185,129,0.78)'; ctx.fill();
+  ctx.fillStyle = 'rgba(156, 163, 175, 0.42)'; ctx.fill();
   rr(24 + (w - 68) * 0.43 + 10, btnY, (w - 68) * 0.27, 42, 14);
-  ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill();
+  ctx.fillStyle = 'rgba(107, 114, 128, 0.30)'; ctx.fill();
   rr(w - 24 - (w - 68) * 0.30, btnY, (w - 68) * 0.30, 42, 14);
-  ctx.fillStyle = 'rgba(244,63,94,0.72)'; ctx.fill();
+  ctx.fillStyle = 'rgba(156, 163, 175, 0.38)'; ctx.fill();
 
   // Transcript well
   const txY = btnY + 56, txH = Math.max(100, h - txY - 48);
   rr(24, txY, w - 48, txH, 18);
-  ctx.fillStyle = 'rgba(2,6,23,0.56)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 1; ctx.stroke();
-  ctx.fillStyle = 'rgba(148,163,184,0.7)'; ctx.font = '11px system-ui,sans-serif';
-  ctx.fillText(I18N[lang].txHead.toUpperCase(), 38, txY + 22);
-  ctx.fillStyle = 'rgba(226,232,240,0.45)';
-  ctx.fillText(I18N[lang].txEmpty.slice(0, 44), 38, txY + txH * 0.55);
+  ctx.fillStyle = 'rgba(31, 35, 42, 0.72)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(156, 163, 175, 0.25)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = 'rgba(209, 213, 219, 0.55)'; ctx.font = '11px system-ui,sans-serif';
+  ctx.fillText(I18N[lang].txHead, 38, txY + 22);
   return c;
 }
 
-function buildParticlesFromCanvas(snap, rect, dpr, mode) {
-  const step = 11; // ~1,800-2,400 crisp dust/glass fragments!
+function buildDustParticles(snap, rect, dpr) {
+  const step = 10; // ~2,200 fine grey ash/dust grains!
   const cols = Math.ceil(rect.width / step);
   const rows = Math.ceil(rect.height / step);
   const sctx = snap.getContext('2d');
   const pxData = sctx.getImageData(0, 0, snap.width, snap.height).data;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  // Keep every orbiting grain strictly INSIDE the viewport with safe margin.
+  const maxSafeRadius = Math.max(80, Math.min(cx - 24, vw - cx - 24, cy - 24, vh - cy - 24, Math.min(rect.width, rect.height) * 0.48));
   const particles = [];
+
   for (let gy = 0; gy < rows; gy++) {
     for (let gx = 0; gx < cols; gx++) {
       const lx = gx * step, ly = gy * step;
@@ -1252,94 +1251,160 @@ function buildParticlesFromCanvas(snap, rect, dpr, mode) {
       const idx = (sy * snap.width + sx) * 4;
       const a = pxData[idx + 3];
       if (a < 22) continue;
-      let r = pxData[idx], g = pxData[idx + 1], b = pxData[idx + 2];
-      const diagNorm = (gx / Math.max(1, cols - 1)) * 0.62 + (1 - gy / Math.max(1, rows - 1)) * 0.38;
-      // Add luminous Thanos gold/violet/cyan dust flecks along the edge wave
-      const tintPick = Math.random();
-      if (tintPick < 0.14) { r = 251; g = 191; b = 36; }
-      else if (tintPick < 0.25) { r = 192; g = 132; b = 252; }
-      else if (tintPick < 0.33) { r = 56; g = 189; b = 248; }
 
       const ox = rect.left + lx + step / 2;
       const oy = rect.top + ly + step / 2;
-      const angle = (Math.random() - 0.35) * 1.9 - 0.55; // upward-right wind sweep
-      const dist = 120 + Math.random() * 340;
-      const tx = ox + Math.cos(angle) * dist + (Math.random() - 0.5) * 120;
-      const ty = oy + Math.sin(angle) * dist - 40 - Math.random() * 140;
+      const dx = ox - cx;
+      const dy = oy - cy;
+      const baseAngle = Math.atan2(dy, dx);
+      const baseDist = Math.hypot(dx, dy);
+
+      // Pure greyish ash/dust palette (charcoal -> slate -> ash -> pale chalk dust)
+      const lum = 0.299 * pxData[idx] + 0.587 * pxData[idx + 1] + 0.114 * pxData[idx + 2];
+      const tone = Math.max(88, Math.min(228, Math.round(lum * 0.55 + 92 + (Math.random() - 0.5) * 46)));
+      const warm = Math.round((Math.random() - 0.45) * 10); // ultra-subtle natural ash warmth
+      const r = Math.min(238, Math.max(78, tone + warm));
+      const g = Math.min(238, Math.max(78, tone));
+      const b = Math.min(242, Math.max(82, tone - Math.round(warm * 0.5)));
+
+      // Keep every grain tightly organized inside a cohesive elliptical ash vortex (no clipping, no screen exit).
+      const orbitDist = Math.min(
+        maxSafeRadius,
+        Math.max(36, baseDist * 0.72 + (Math.random() - 0.5) * 32)
+      );
+      const orbitTilt = 0.80 + (Math.random() - 0.5) * 0.08; // cohesive 3D ring tilt so 360° spin reads unmistakably
+      const diagNorm = (gx / Math.max(1, cols - 1)) * 0.55 + (1 - gy / Math.max(1, rows - 1)) * 0.45;
+
       particles.push({
-        ox, oy, tx, ty,
-        size: 3.2 + Math.random() * 5.8,
-        rot: (Math.random() - 0.5) * 5.5,
-        delay: (mode === 'out' ? diagNorm : (1 - diagNorm)) * 0.42 + Math.random() * 0.14,
+        ox, oy,
+        baseAngle,
+        orbitDist,
+        orbitTilt,
+        angleJitter: (Math.random() - 0.5) * 0.18,
+        size: 1.4 + Math.random() * 2.8,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 5.2,
+        stagger: diagNorm * 0.16 + Math.random() * 0.08,
         color: `${r},${g},${b}`,
-        alpha: Math.min(1, (a / 255) * 1.15),
-        shape: Math.random() < 0.55 ? 1 : 0, // mix of diamond shards & glowing dust specks
+        alpha: Math.min(0.88, 0.34 + (a / 255) * 0.48),
+        isSpeck: Math.random() < 0.55,
       });
     }
   }
-  return particles;
+  return { particles, cx, cy };
 }
 
-function drawParticle(p, x, y, size, angle, alpha) {
-  if (alpha <= 0.01) return;
-  snapCtx.save();
-  snapCtx.translate(x, y);
-  snapCtx.rotate(angle);
-  snapCtx.fillStyle = `rgba(${p.color},${alpha.toFixed(3)})`;
-  if (p.shape === 1) {
-    snapCtx.beginPath();
-    snapCtx.moveTo(0, -size * 0.72);
-    snapCtx.lineTo(size * 0.58, 0);
-    snapCtx.lineTo(0, size * 0.72);
-    snapCtx.lineTo(-size * 0.58, 0);
-    snapCtx.closePath();
-    snapCtx.fill();
-  } else {
-    snapCtx.fillRect(-size / 2, -size / 2, size, size);
-  }
-  snapCtx.restore();
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function runParticlePhase(particles, durationMs, mode) {
+function runGreyDustVortex(particles, cx, cy, totalMs, onMidpointSwap) {
   return new Promise((resolve) => {
     const start = performance.now();
+    let swapped = false;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 10;
+
     const frame = (now) => {
-      const rawT = Math.min(1, (now - start) / durationMs);
-      snapCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-      // Light-leak flash peaks around disintegration wave
-      const flash = Math.sin(rawT * Math.PI) * 0.65;
-      rootStyle.setProperty('--snap-flash', flash.toFixed(3));
+      const pGlobal = Math.min(1, (now - start) / totalMs);
+      snapCtx.clearRect(0, 0, vw, vh);
+
+      // Subtle muted silver-grey mist pulse during peak swirl
+      rootStyle.setProperty('--snap-flash', (Math.sin(pGlobal * Math.PI) * 0.45).toFixed(3));
+
+      // Swap the underlying DOM card text cleanly right in the middle of the revolution!
+      if (!swapped && pGlobal >= 0.50) {
+        swapped = true;
+        onMidpointSwap();
+      }
+
+      // Soft central dust haze glow while revolving (gives cohesion inside screen)
+      if (pGlobal > 0.18 && pGlobal < 0.88) {
+        const hazeAlpha = Math.sin(((pGlobal - 0.18) / 0.70) * Math.PI) * 0.14;
+        const haze = snapCtx.createRadialGradient(cx, cy, 8, cx, cy, Math.min(vw, vh) * 0.36);
+        haze.addColorStop(0, `rgba(209,213,219,${hazeAlpha.toFixed(3)})`);
+        haze.addColorStop(0.55, `rgba(107,114,128,${(hazeAlpha * 0.55).toFixed(3)})`);
+        haze.addColorStop(1, 'rgba(107,114,128,0)');
+        snapCtx.fillStyle = haze;
+        snapCtx.beginPath();
+        snapCtx.arc(cx, cy, Math.min(vw, vh) * 0.36, 0, Math.PI * 2);
+        snapCtx.fill();
+      }
 
       for (let i = 0; i < particles.length; i++) {
-        const p = particles[i];
-        const local = Math.max(0, Math.min(1, (rawT - p.delay) / (1 - 0.56)));
-        if (mode === 'out') {
-          const ease = local * local * (3 - 2 * local);
-          const x = p.ox + (p.tx - p.ox) * ease;
-          const y = p.oy + (p.ty - p.oy) * ease + Math.sin(local * Math.PI) * -18;
-          const alpha = p.alpha * (1 - Math.pow(local, 1.35));
-          const sz = p.size * (1 - local * 0.45);
-          drawParticle(p, x, y, sz, p.rot * ease, alpha);
+        const pt = particles[i];
+        let x, y, alpha, sz, rot;
+
+        if (pGlobal < 0.28) {
+          // Phase 1: Crumble smoothly from exact card position into grey dust cloud
+          const local = Math.max(0, Math.min(1, (pGlobal - pt.stagger * 0.55) / (0.28 - pt.stagger * 0.35)));
+          const e = easeInOutCubic(local);
+          const oxT = cx + Math.cos(pt.baseAngle) * pt.orbitDist;
+          const oyT = cy + Math.sin(pt.baseAngle) * pt.orbitDist * pt.orbitTilt;
+          x = pt.ox + (oxT - pt.ox) * e;
+          y = pt.oy + (oyT - pt.oy) * e;
+          alpha = pt.alpha * (1 - 0.12 * e);
+          sz = pt.size * (1.2 - 0.2 * e);
+          rot = pt.rot + pt.rotSpeed * e;
+        } else if (pGlobal < 0.74) {
+          // Phase 2: Exact SAME dust revolves ONCE (full 360° / 2π) around the card center!
+          const local = (pGlobal - 0.28) / 0.46;
+          const e = easeInOutCubic(local);
+          const theta = pt.baseAngle + pt.angleJitter * Math.sin(local * Math.PI) + e * Math.PI * 2;
+          const breathe = 1 + 0.08 * Math.sin(local * Math.PI * 2);
+          const rNow = pt.orbitDist * breathe;
+          x = cx + Math.cos(theta) * rNow;
+          y = cy + Math.sin(theta) * rNow * pt.orbitTilt;
+          // Gentle 3D depth shading as grains pass front vs back of the vortex
+          const depth = 0.68 + 0.32 * Math.sin(theta);
+          alpha = pt.alpha * depth;
+          sz = pt.size * (0.78 + 0.42 * depth);
+          rot = pt.rot + pt.rotSpeed * (1 + e * 2.2);
         } else {
-          const inv = 1 - local;
-          const ease = 1 - Math.pow(inv, 2.6);
-          const x = p.tx + (p.ox - p.tx) * ease;
-          const y = p.ty + (p.oy - p.ty) * ease + Math.sin(local * Math.PI) * -14;
-          const alpha = p.alpha * Math.min(1, local * 1.45);
-          const sz = p.size * (0.55 + local * 0.45);
-          drawParticle(p, x, y, sz, p.rot * (1 - ease), alpha);
+          // Phase 3: Rebuild the card seamlessly from the exact SAME revolving dust grains!
+          const local = Math.max(0, Math.min(1, (pGlobal - 0.74 - pt.stagger * 0.25) / (0.26 - pt.stagger * 0.18)));
+          const e = easeInOutCubic(local);
+          const startTheta = pt.baseAngle + Math.PI * 2;
+          const sx = cx + Math.cos(startTheta) * pt.orbitDist;
+          const sy = cy + Math.sin(startTheta) * pt.orbitDist * pt.orbitTilt;
+          x = sx + (pt.ox - sx) * e;
+          y = sy + (pt.oy - sy) * e;
+          alpha = pt.alpha * (1 - 0.18 * e);
+          sz = pt.size * (1.0 + 0.25 * e);
+          rot = pt.rot + pt.rotSpeed * (3.2 - e * 3.2);
+        }
+
+        // Strict screen clamp so NO particle ever exits the viewport!
+        x = Math.max(pad, Math.min(vw - pad, x));
+        y = Math.max(pad, Math.min(vh - pad, y));
+
+        snapCtx.fillStyle = `rgba(${pt.color},${Math.max(0, alpha).toFixed(3)})`;
+        if (pt.isSpeck) {
+          snapCtx.beginPath();
+          snapCtx.arc(x, y, sz * 0.55, 0, Math.PI * 2);
+          snapCtx.fill();
+        } else {
+          snapCtx.save();
+          snapCtx.translate(x, y);
+          snapCtx.rotate(rot);
+          snapCtx.fillRect(-sz / 2, -sz / 2, sz, sz * 0.85);
+          snapCtx.restore();
         }
       }
-      if (rawT < 1) requestAnimationFrame(frame);
+
+      if (pGlobal < 1) requestAnimationFrame(frame);
       else resolve();
     };
     requestAnimationFrame(frame);
   });
 }
 
-async function switchLanguageWithSnap(targetLang) {
+async function switchLanguageWithSnap(targetLang, opts = {}) {
+  const fromVoice = Boolean(opts.fromVoice);
   if (isSnapping || targetLang === currentLang) return;
   isSnapping = true;
+  lastAutoLangSwitchAt = Date.now();
   langEnBtn.disabled = true;
   langHiBtn.disabled = true;
 
@@ -1351,19 +1416,15 @@ async function switchLanguageWithSnap(targetLang) {
   snapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const fromSnap = renderCardSnapshot(rect, dpr, currentLang);
-  const toSnap = renderCardSnapshot(rect, dpr, targetLang);
-  const outParticles = buildParticlesFromCanvas(fromSnap, rect, dpr, 'out');
-  const inParticles = buildParticlesFromCanvas(toSnap, rect, dpr, 'in');
+  const { particles, cx, cy } = buildDustParticles(fromSnap, rect, dpr);
 
-  diag(`Thanos snap transition: ${currentLang} -> ${targetLang} (${outParticles.length} fragments)`);
+  diag(`Grey dust vortex (${fromVoice ? 'voice' : 'click'}): ${currentLang} -> ${targetLang} (${particles.length} grains)`);
   shellEl.classList.add('snapping-out');
-  await runParticlePhase(outParticles, 760, 'out');
 
-  // Swap actual live DOM language instantaneously while dissolved into cosmic dust
-  applyLanguageText(targetLang);
+  await runGreyDustVortex(particles, cx, cy, 2050, () => {
+    applyLanguageText(targetLang);
+  });
 
-  // Rebuild card in target language from swirling particles
-  await runParticlePhase(inParticles, 820, 'in');
   shellEl.classList.remove('snapping-out');
   snapCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
   snapCanvas.style.display = 'none';
@@ -1373,13 +1434,46 @@ async function switchLanguageWithSnap(targetLang) {
   langHiBtn.disabled = false;
   isSnapping = false;
 
-  // If a call is already active, tell the live AI immediately to switch language!
-  if (callActive && dc && dc.readyState === 'open') {
+  // Only tell the live AI to switch when user clicked the pill manually (voice-triggered switches already came from the call).
+  if (!fromVoice && callActive && dc && dc.readyState === 'open') {
     sendDcJson({
       event_type: 'input',
       content: [{ type: 'text', text: I18N[currentLang].switchPrompt }],
       mode: 'immediate',
     });
+  }
+}
+
+function maybeAutoSwitchLanguageFromTranscript(source, text) {
+  if (!text || isSnapping || (Date.now() - lastAutoLangSwitchAt) < 4000) return;
+  const clean = text.trim();
+  if (!clean) return;
+  const lower = clean.toLowerCase();
+  const devanagariCount = (clean.match(/[\u0900-\u097F]/g) || []).length;
+
+  // User spoke explicit language request or Hindi sentence
+  if (source === 'user') {
+    if (/(speak|talk|switch|change|reply|baat|bolo).*english|in english|अंग्रेज़?ी|अंग्रेजी|इंगलिश/.test(lower)) {
+      if (currentLang !== 'en') switchLanguageWithSnap('en', { fromVoice: true });
+      return;
+    }
+    if (/(hindi|हिन्दी|हिंदी|hinglish)/.test(lower) || devanagariCount >= 5) {
+      if (currentLang !== 'hi') switchLanguageWithSnap('hi', { fromVoice: true });
+      return;
+    }
+  }
+
+  // AI responded clearly in Hindi (e.g., after caller asked to speak Hindi!)
+  if (source === 'model') {
+    if (devanagariCount >= 8 && currentLang !== 'hi') {
+      switchLanguageWithSnap('hi', { fromVoice: true });
+      return;
+    }
+    if (devanagariCount === 0 && clean.length >= 28 && /^[A-Za-z0-9\s.,!?'"’\-():/]+$/.test(clean) && currentLang !== 'en') {
+      if (/\b(english|sure|happy to help|welcome)\b/i.test(clean)) {
+        switchLanguageWithSnap('en', { fromVoice: true });
+      }
+    }
   }
 }
 
@@ -1643,7 +1737,11 @@ async function handleDataEvent(rawData) {
     if (rec) {
       const display = (rec.finalText || rec.interimText || msg.text || '').trim();
       rec.interimText = '';
-      if (display) { rec.finalText = display; upsertTranscriptBubble(tid, rec.source, display, false); }
+      if (display) {
+        rec.finalText = display;
+        upsertTranscriptBubble(tid, rec.source, display, false);
+        maybeAutoSwitchLanguageFromTranscript(rec.source, display);
+      }
       else { rec.el.remove(); transcriptsById.delete(tid); }
       rebuildTranscriptLines();
     }
