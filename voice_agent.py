@@ -1471,43 +1471,32 @@ async function switchLanguageWithSnap(targetLang) {
 }
 
 function maybeAutoSwitchLanguageFromTranscript(source, text) {
-  // VISUAL UI sync ONLY — NEVER send synthetic text turns into the live WebRTC call
-  // (sending mid-speech text caused the AI to interrupt itself and repeat "give me the details"!).
-  if (!text) return;
+  // VISUAL UI sync ONLY — driven EXCLUSIVELY by the USER's voice!
+  // Never switch from AI (`model`) speech (e.g., the initial bilingual greeting),
+  // and NEVER send synthetic text turns into the live WebRTC call.
+  if (source !== 'user' || !text) return;
   const clean = text.trim();
   if (!clean) return;
   const lower = clean.toLowerCase();
   const devanagariCount = (clean.match(/[\u0900-\u097F]/g) || []).length;
 
-  // ONLY the caller's voice can pick or change the locked language!
-  if (source === 'user') {
-    const wantsEnglish = /\b(speak|talk|switch|change|continue|reply|baat|bolo)\b.{0,18}\benglish\b|\bin english\b|\benglish please\b|अंग्रेज़?ी|अंग्रेजी|इंगलिश/.test(lower);
-    const wantsHindi = /\b(hindi|hinglish)\b/.test(lower) || /हिन्दी|हिंदी/.test(clean) || devanagariCount >= 4;
+  const explicitEnglish = /\b(speak|talk|switch|change|continue|reply|baat|bolo)\b.{0,18}\benglish\b|\bin english\b|\benglish please\b|अंग्रेज़?ी|अंग्रेजी|इंगलिश/.test(lower);
+  const initialEnglish = !lockedLang && /\benglish\b/.test(lower);
+  const wantsHindi = /\b(hindi|hinglish)\b/.test(lower) || /हिन्दी|हिंदी/.test(clean) || devanagariCount >= 4;
 
-    if (wantsEnglish) {
-      if (lockedLang !== 'en') {
-        lockedLang = 'en';
-        diag('UI language LOCKED -> English (voice)');
-        if (currentLang !== 'en' && !isSnapping) switchLanguageWithSnap('en');
-      }
-      return;
+  if (explicitEnglish || initialEnglish) {
+    if (lockedLang !== 'en') {
+      lockedLang = 'en';
+      diag('UI language LOCKED -> English (user voice)');
+      if (currentLang !== 'en' && !isSnapping) switchLanguageWithSnap('en');
     }
-    if (wantsHindi) {
-      if (lockedLang !== 'hi') {
-        lockedLang = 'hi';
-        diag('UI language LOCKED -> Hindi (voice)');
-        if (currentLang !== 'hi' && !isSnapping) switchLanguageWithSnap('hi');
-      }
-      return;
-    }
+    return;
   }
-
-  // Model fallback: ONLY sync English -> Hindi once if caller hasn't locked a language yet.
-  if (source === 'model' && !lockedLang && devanagariCount >= 10 && currentLang !== 'hi' && !isSnapping) {
-    if ((Date.now() - lastAutoLangSwitchAt) > 1500) {
+  if (wantsHindi) {
+    if (lockedLang !== 'hi') {
       lockedLang = 'hi';
-      diag('UI auto-synced -> Hindi from AI reply (locked)');
-      switchLanguageWithSnap('hi');
+      diag('UI language LOCKED -> Hindi (user voice)');
+      if (currentLang !== 'hi' && !isSnapping) switchLanguageWithSnap('hi');
     }
   }
 }
