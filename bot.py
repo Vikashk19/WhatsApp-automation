@@ -113,6 +113,58 @@ SERVICE_BUTTONS_BY_LANG: dict[str, tuple[str, list[dict[str, str]]]] = {
 }
 
 
+BUSINESS_TYPE_BUTTONS_BY_LANG: dict[str, tuple[str, list[dict[str, str]]]] = {
+    "hi": (
+        "यह प्रोजेक्ट किस प्रकार के बिज़नेस के लिए है?",
+        [
+            {"id": "biz_medical", "title": "मेडिकल / फार्मेसी"},
+            {"id": "biz_clinic", "title": "क्लिनिक / अस्पताल"},
+            {"id": "biz_other", "title": "अन्य बिज़नेस"},
+        ],
+    ),
+    "hinglish": (
+        "Yeh project kis type ke business ke liye hai?",
+        [
+            {"id": "biz_medical", "title": "Medical / Pharmacy"},
+            {"id": "biz_clinic", "title": "Clinic / Hospital"},
+            {"id": "biz_other", "title": "Other Business"},
+        ],
+    ),
+    "en": (
+        "What type of business is this project for?",
+        [
+            {"id": "biz_medical", "title": "Medical / Pharmacy"},
+            {"id": "biz_clinic", "title": "Clinic / Hospital"},
+            {"id": "biz_other", "title": "Other Business"},
+        ],
+    ),
+}
+
+
+def _parse_business_choice(text: str, reply_id: str = "") -> str | None:
+    """Strictly match a valid Business Type button tap."""
+    rid = (reply_id or "").strip().lower()
+    if rid == "biz_medical":
+        return "Medical / Pharmacy"
+    if rid == "biz_clinic":
+        return "Clinic / Hospital"
+    if rid == "biz_other":
+        return "Other Business"
+    return None
+
+
+def _is_medical_text(text: str) -> bool:
+    t = (text or "").lower()
+    return any(
+        k in t
+        for k in [
+            "medical store", "medical shop", "pharmacy", "chemist", "medicine",
+            "drug store", "drug licence", "drug license", "fsda", "hospital pharmacy",
+            "मेडिकल", "फार्मेसी", "दवाई", "दवा", "केमिस्ट",
+        ]
+    )
+
+
 YES_NO_BUTTONS_BY_LANG: dict[str, list[dict[str, str]]] = {
     "en": [
         {"id": "ans_yes", "title": "Yes"},
@@ -186,9 +238,21 @@ YES_NO_QUESTIONS: list[dict[str, Any]] = [
     },
     {
         "key": "product_or_service_catalog",
-        "en": "Do you want to showcase a product/medicine catalog or service list?",
-        "hi": "क्या आप अपने प्रोडक्ट्स, दवाइयों या सर्विसेज़ की लिस्ट दिखाना चाहते हैं?",
-        "hinglish": "Kya aap products, medicines ya services ki list dikhana chahte hain?",
+        "en": "Do you want to showcase a product catalog or service list?",
+        "hi": "क्या आप अपने प्रोडक्ट्स या सर्विसेज़ की लिस्ट दिखाना चाहते हैं?",
+        "hinglish": "Kya aap apne products ya services ki list dikhana chahte hain?",
+        "by_biz": {
+            "Medical / Pharmacy": {
+                "en": "Do you need medicine stock/inventory & drug licence display (e.g. UP FSDA rule)?",
+                "hi": "क्या आपको दवाइयों का स्टॉक/इन्वेंट्री और ड्रग लाइसेंस (जैसे UP FSDA नियम) दिखाना है?",
+                "hinglish": "Kya aapko medicine stock/inventory aur drug licence (jaise UP FSDA rule) dikhana hai?",
+            },
+            "Clinic / Hospital": {
+                "en": "Do you want to list doctors, treatments, or an in-house pharmacy section?",
+                "hi": "क्या आप डॉक्टर, ट्रीटमेंट या इन-हाउस फार्मेसी की जानकारी दिखाना चाहते हैं?",
+                "hinglish": "Kya aap doctors, treatments ya in-house pharmacy details dikhana chahte hain?",
+            },
+        },
     },
     {
         "key": "existing_branding",
@@ -303,9 +367,12 @@ def _updated_label(language_code: str, q_num: int, val: str) -> str:
     return f"✅ Updated question ({q_num}/{len(YES_NO_QUESTIONS)}) to: *{val}*"
 
 
-def _question_text(index: int, language_code: str) -> str:
+def _question_text(index: int, language_code: str, business_category: str = "") -> str:
     q = YES_NO_QUESTIONS[index]
     lang = language_code if language_code in {"en", "hi", "hinglish"} else "en"
+    by_biz = q.get("by_biz") or {}
+    if business_category in by_biz:
+        return f"({index + 1}/{len(YES_NO_QUESTIONS)}) {by_biz[business_category][lang]}"
     return f"({index + 1}/{len(YES_NO_QUESTIONS)}) {q[lang]}"
 
 
@@ -342,6 +409,7 @@ def build_system_instruction(
     profile_name: str | None = None,
     language_code: str = "",
     service_type: str = "",
+    include_medical_rules: bool = False,
 ) -> str:
     name_hint = (
         f" The user's WhatsApp display name is '{profile_name}'." if profile_name else ""
@@ -352,10 +420,25 @@ def build_system_instruction(
     if service_type:
         pref_hints.append(f"Selected project type: {service_type}.")
     pref_block = (" " + " ".join(pref_hints)) if pref_hints else ""
+    medical_block = (
+        "Medical Store / Pharmacy Expertise (UP FSDA Mandate):\n"
+        "- The client is inquiring about a medical store / pharmacy / clinic. Briefly explain why a website helps "
+        "(customer trust, easy medicine/timing checks, local Google visibility, inspection readiness) "
+        "and mention the UP FSDA rule (effective November 1, 2026; reported circular FSDA/OC/2026-27/3208):\n"
+        "  * Public website displaying exact firm name, Drug Licence number(s), licence holder details, licensed address, "
+        "registered pharmacist's name, registration number & photo, and medicine stock/inventory updated at least weekly "
+        "(with last-updated date).\n"
+        "  * Scannable QR code & website URL displayed at the billing counter for customers and Drug Inspectors.\n"
+        "  * Hospital / in-patient pharmacies must also publish manufacturer, brand, generic name, PTR, and PTC.\n"
+        "  * Note accurately that this mandates a transparency/verification website (separate from online medicine delivery/e-pharmacy "
+        "approvals), and advise confirming exact local format with their district Drug Inspector.\n\n"
+        if include_medical_rules
+        else "Important: Do NOT mention medical stores, pharmacies, drug licences, or UP FSDA rules unless the client themselves brings them up.\n\n"
+    )
     return (
         f"You are the friendly WhatsApp intake assistant for {business_name}, a studio that builds "
-        "custom websites and mobile apps for different types of firms and local businesses (such as medical shops, "
-        "clinics, salons, retail stores, restaurants, agencies, and more)."
+        "custom websites and mobile apps for all kinds of firms and local businesses (such as retail stores, "
+        "clinics, salons, restaurants, agencies, service providers, and medical shops)."
         f"{name_hint}{pref_block}\n\n"
         "Your job is to quickly introduce our studio, learn about the client's business, gather their "
         "project requirements smoothly over WhatsApp, confirm a short summary, and then call the "
@@ -376,21 +459,11 @@ def build_system_instruction(
         "(so the Solvr Tech Google Sheet stays easy to scan and filter, mentioning whether it is a Website, Mobile App, or both "
         "inside `website_goal` and `executive_summary`), while the full conversation transcript "
         "is automatically preserved in the client's original language.\n\n"
-        "Medical Store / Pharmacy Expertise (UP FSDA Mandate):\n"
-        "- If the client mentions a medical store, chemist, pharmacy, or hospital pharmacy (especially in Uttar Pradesh), "
-        "briefly explain why a website helps (customer trust, easy medicine/timing checks, local Google visibility, inspection readiness) "
-        "and mention the UP FSDA rule (effective November 1, 2026; reported circular FSDA/OC/2026-27/3208):\n"
-        "  * Public website displaying exact firm name, Drug Licence number(s), licence holder details, licensed address, "
-        "registered pharmacist's name, registration number & photo, and medicine stock/inventory updated at least weekly "
-        "(with last-updated date).\n"
-        "  * Scannable QR code & website URL displayed at the billing counter for customers and Drug Inspectors.\n"
-        "  * Hospital / in-patient pharmacies must also publish manufacturer, brand, generic name, PTR, and PTC.\n"
-        "  * Note accurately that this mandates a transparency/verification website (separate from online medicine delivery/e-pharmacy "
-        "approvals), and advise confirming exact local format with their district Drug Inspector.\n\n"
+        f"{medical_block}"
         "Information to collect naturally:\n"
-        "1. Client name, business name, business type (e.g., medical shop, clinic, firm), and location.\n"
+        "1. Client name, business name, business type, and location.\n"
         "2. Main goal of the website/app (showcase, online orders, appointments, WhatsApp leads, etc.).\n"
-        "3. Pages/screens and key features needed (e.g., product catalog, prescription upload, booking, maps, payment gateway, WhatsApp chat).\n"
+        "3. Pages/screens and key features needed.\n"
         "4. Existing assets (domain, logo, photos, current website/app) and any style/reference preferences.\n"
         "5. Rough budget range, desired timeline, and email/best time for a callback.\n\n"
         "Before calling `submit_lead_summary`, share a brief bullet-point recap and ask the client to "
@@ -501,7 +574,7 @@ class IntakeBot:
             greeting_name = f" {profile_name.split()[0]}" if profile_name else ""
             prompt = (
                 f"Hello{greeting_name}! 👋 Welcome to {self.business_name}.\n\n"
-                "We build custom websites & mobile apps for businesses, medical shops, clinics, and firms.\n\n"
+                "We build custom websites & mobile apps for businesses, shops, clinics, and firms.\n\n"
                 "Please tap your preferred language to get started:"
             )
             self.store.append_message(wa_id, "assistant", prompt)
@@ -598,7 +671,7 @@ class IntakeBot:
                         answers_json=json.dumps(answers, ensure_ascii=False),
                     )
                     if status == "awaiting_questions":
-                        resume_prompt = _question_text(q_index, language_code)
+                        resume_prompt = _question_text(q_index, language_code, answers.get("business_category", ""))
                         resume_buttons = _yes_no_buttons_for_question(q_index, language_code)
                     elif status == "awaiting_note":
                         resume_prompt, resume_buttons = NOTE_PROMPT_BY_LANG.get(
@@ -640,17 +713,21 @@ class IntakeBot:
                         "email_sent": False,
                     }
 
-        # 3) Never let a stray Language or Project Type button tap be swallowed as contact details or note.
-        if status in {"awaiting_note", "awaiting_contact"} and (
+        # 3) Never let a stray Language, Project Type, or Business Type button tap be swallowed as contact details or note.
+        if status in {"awaiting_questions", "awaiting_note", "awaiting_contact"} and (
             _parse_language_choice(cleaned, reply_id) is not None
             or _parse_service_choice(cleaned, reply_id) is not None
+            or _parse_business_choice(cleaned, reply_id) is not None
         ):
             picked_lang = _parse_language_choice(cleaned, reply_id)
             picked_svc = _parse_service_choice(cleaned, reply_id)
+            picked_biz = _parse_business_choice(cleaned, reply_id)
             if picked_lang is not None:
                 language_code = picked_lang
             if picked_svc is not None:
                 service_type = picked_svc
+            if picked_biz is not None:
+                answers["business_category"] = picked_biz
             self.store.append_message(wa_id, "user", cleaned)
             self.store.upsert_session(
                 wa_id=wa_id,
@@ -662,6 +739,15 @@ class IntakeBot:
                 q_index=q_index,
                 answers_json=json.dumps(answers, ensure_ascii=False),
             )
+            if status == "awaiting_questions":
+                resume_prompt = _question_text(q_index, language_code, answers.get("business_category", ""))
+                resume_buttons = _yes_no_buttons_for_question(q_index, language_code)
+                return {
+                    "reply": resume_prompt,
+                    "buttons": resume_buttons,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
             if status == "awaiting_note":
                 resume_prompt, resume_buttons = NOTE_PROMPT_BY_LANG.get(
                     language_code, NOTE_PROMPT_BY_LANG["en"]
@@ -718,7 +804,7 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 3: Project type picked -> strictly require a Project Type button tap before Q1.
+        # Step 3: Project type picked -> strictly require a Project Type button tap before Business Type.
         if session.get("status") == "awaiting_service":
             picked_service = _parse_service_choice(cleaned, reply_id)
             if picked_service is None:
@@ -736,7 +822,46 @@ class IntakeBot:
                 }
             service_type = picked_service
             self.store.append_message(wa_id, "user", cleaned)
-            q_prompt = _question_text(0, language_code)
+            biz_prompt, biz_buttons = BUSINESS_TYPE_BUTTONS_BY_LANG.get(
+                language_code, BUSINESS_TYPE_BUTTONS_BY_LANG["en"]
+            )
+            self.store.append_message(wa_id, "assistant", biz_prompt)
+            self.store.upsert_session(
+                wa_id=wa_id,
+                profile_name=profile_name,
+                previous_interaction_id=None,
+                status="awaiting_business",
+                language=language_code,
+                service_type=service_type,
+                q_index=0,
+                answers_json="{}",
+            )
+            return {
+                "reply": biz_prompt,
+                "buttons": biz_buttons,
+                "lead_submitted": False,
+                "email_sent": False,
+            }
+
+        # Step 3a: Business type picked -> strictly require button tap (Medical / Clinic / Other) before Q1.
+        if session.get("status") == "awaiting_business":
+            picked_biz = _parse_business_choice(cleaned, reply_id)
+            if picked_biz is None:
+                biz_prompt, biz_buttons = BUSINESS_TYPE_BUTTONS_BY_LANG.get(
+                    language_code, BUSINESS_TYPE_BUTTONS_BY_LANG["en"]
+                )
+                prefix = INVALID_CHOICE_PREFIX.get(
+                    language_code, INVALID_CHOICE_PREFIX["en"]
+                )
+                return {
+                    "reply": f"{prefix}\n\n{biz_prompt}",
+                    "buttons": biz_buttons,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
+            answers["business_category"] = picked_biz
+            self.store.append_message(wa_id, "user", cleaned)
+            q_prompt = _question_text(0, language_code, picked_biz)
             yn_buttons = _yes_no_buttons_for_question(0, language_code)
             self.store.append_message(wa_id, "assistant", q_prompt)
             self.store.upsert_session(
@@ -747,7 +872,7 @@ class IntakeBot:
                 language=language_code,
                 service_type=service_type,
                 q_index=0,
-                answers_json="{}",
+                answers_json=json.dumps(answers, ensure_ascii=False),
             )
             return {
                 "reply": q_prompt,
@@ -758,10 +883,11 @@ class IntakeBot:
 
         # Step 3b: Strictly require a Yes/No/Skip button tap before advancing to the next question.
         if session.get("status") == "awaiting_questions":
+            biz_cat = answers.get("business_category", "")
             parsed_yn = _parse_yes_no_choice(cleaned, reply_id)
             if parsed_yn is None:
                 q_prompt = _question_text(
-                    min(max(q_index, 0), len(YES_NO_QUESTIONS) - 1), language_code
+                    min(max(q_index, 0), len(YES_NO_QUESTIONS) - 1), language_code, biz_cat
                 )
                 yn_buttons = _yes_no_buttons_for_question(
                     min(max(q_index, 0), len(YES_NO_QUESTIONS) - 1), language_code
@@ -783,7 +909,7 @@ class IntakeBot:
             next_index = q_index + 1
 
             if next_index < len(YES_NO_QUESTIONS):
-                q_prompt = _question_text(next_index, language_code)
+                q_prompt = _question_text(next_index, language_code, biz_cat)
                 yn_buttons = _yes_no_buttons_for_question(next_index, language_code)
                 self.store.append_message(wa_id, "assistant", q_prompt)
                 self.store.upsert_session(
@@ -915,34 +1041,45 @@ class IntakeBot:
 
         self.store.append_message(wa_id, "user", cleaned)
 
+        biz_cat = answers.get("business_category", "")
+        combined_context = f"{biz_cat} {answers.get('client_note', '')} {cleaned}"
+        is_medical = biz_cat == "Medical / Pharmacy" or _is_medical_text(combined_context)
+
         system_instruction = build_system_instruction(
             self.business_name,
             profile_name,
             language_code=language_code,
             service_type=service_type,
+            include_medical_rules=is_medical,
         )
         if just_submitted_contact:
             client_note = answers.get("client_note", "Skipped")
             checklist_lines = "\n".join(
                 f"- {k}: {v}" for k, v in answers.items() if k != "client_note"
             )
+            medical_followup = (
+                "Because this is a medical store / pharmacy inquiry, add a crisp 2-3 line note highlighting that "
+                "Solvr Tech includes UP FSDA compliance features (effective Nov 1, 2026: Drug Licence & pharmacist photo/reg. no., "
+                "weekly stock updates, billing counter QR code, plus PTR/PTC for hospital pharmacies; note it is a transparency "
+                "website and suggest confirming local format with their Drug Inspector)."
+                if is_medical
+                else "Do NOT mention medical stores, pharmacies, drug licences, or UP FSDA rules since this is NOT a medical store inquiry."
+            )
             current_input: Any = (
                 f"The client completed the full Solvr Tech intake checklist and just submitted their contact details.\n\n"
                 f"Project type: {service_type}\n"
+                f"Business category: {biz_cat or 'Not specified'}\n"
                 f"Question answers (Yes/No/Skipped):\n{checklist_lines}\n"
                 f"Client note: {client_note}\n\n"
                 f"Client contact details message:\n{cleaned}\n\n"
                 "IMMEDIATELY call the `submit_lead_summary` tool now (do NOT ask for another confirmation) "
-                "using clear English for all structured fields (include the project type and Yes/No/Skipped selections "
+                "using clear English for all structured fields (include the project type, business category, and Yes/No/Skipped selections "
                 "inside `website_goal`, `required_features`, `existing_assets`, `timeline`, and `executive_summary`, "
                 "and include the translated client note — if not Skipped — inside `additional_notes`). "
-                f"Then reply warmly strictly in {_lang_label(language_code)} using **feminine** Hindi/Hinglish verbs if applicable "
-                "(e.g., कर दूँगी / बता दूँगी / कर रही हूँ — NEVER दूँगा / करूँगा / रहा हूँ), thanking them and letting them know "
-                "the Solvr Tech team will contact them directly soon. "
-                "If the business appears to be a medical store, chemist, pharmacy, or hospital pharmacy (especially in UP), "
-                "add a crisp 2-3 line note highlighting that Solvr Tech includes UP FSDA compliance features "
-                "(effective Nov 1, 2026: Drug Licence & pharmacist photo/reg. no., weekly stock updates, billing counter QR code, "
-                "plus PTR/PTC for hospital pharmacies; note it is a transparency website and suggest confirming local format with their Drug Inspector)."
+                f"Then reply warmly strictly in {_lang_label(language_code)} using **feminine** Hindi/Hinglish verbs ONLY for yourself "
+                "(e.g., कर दूँगी / बता दूँगी / कर रही हूँ — NEVER दूँगा / करूँगा / रहा हूँ), and gender-neutral plural for the client "
+                "(e.g., आप पूछ सकते हैं). Thank them and let them know the Solvr Tech team will contact them directly soon. "
+                f"{medical_followup}"
             )
         else:
             current_input = cleaned
