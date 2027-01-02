@@ -666,8 +666,19 @@ def call_session(req: CallSessionRequest | None = None) -> dict[str, str]:
         lang = (req.language if req else "auto") or "auto"
         return create_browser_call_session(language=lang)
     except Exception as exc:
+        msg = str(exc)
+        low = msg.lower()
+        if "429" in msg or "rate limit" in low or "too_many_requests" in low or "quota" in low:
+            logger.warning("Gemini Live rate/quota limit hit: %s", msg)
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Daily free voice-call limit reached (20 calls/day on Gemini Free Tier). "
+                    "Please try again after the reset or enable billing at https://aistudio.google.com/rate-limit."
+                ),
+            )
         logger.exception("Failed to create Gemini Live call session")
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=msg)
 
 
 class CallLeadRequest(BaseModel):
