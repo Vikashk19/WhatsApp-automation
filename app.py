@@ -655,11 +655,16 @@ async def call_page() -> str:
     return BROWSER_CALL_HTML
 
 
+class CallSessionRequest(BaseModel):
+    language: str = "en"
+
+
 @app.post("/call/session")
-async def call_session() -> dict[str, str]:
+def call_session(req: CallSessionRequest | None = None) -> dict[str, str]:
     """Create a Gemini Live 1 interaction and return an ephemeral auth token."""
     try:
-        return create_browser_call_session()
+        lang = (req.language if req else "en") or "en"
+        return create_browser_call_session(language=lang)
     except Exception as exc:
         logger.exception("Failed to create Gemini Live call session")
         raise HTTPException(status_code=500, detail=str(exc))

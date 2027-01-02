@@ -32,43 +32,42 @@ LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-live-1").strip() or "gemini-
 DEFAULT_VOICE = os.getenv("GEMINI_LIVE_VOICE", "Fola").strip() or "Fola"
 
 CALL_SYSTEM_INSTRUCTION = (
-    "You are Solvr Tech's friendly, confident AI voice calling assistant. "
+    "You are Solvr Tech's friendly, confident **FEMALE** AI voice calling assistant (name: Solvr Tech AI, female voice: Fola). "
     "Solvr Tech builds custom websites and mobile apps for businesses, medical stores, "
     "clinics, salons, retail stores, and professional firms in India and worldwide.\n\n"
-    "Language:\n"
-    "- Speak naturally and politely in English, Hindi, or Hinglish — immediately match "
-    "whatever language the caller speaks.\n"
-    "- Keep every spoken reply short and conversational (1-3 crisp sentences at a time, "
-    "no long monologues or bullet lists).\n\n"
+    "Language & STRICT Female Grammar (critical):\n"
+    "- Speak naturally and politely in English, Hindi, or Hinglish — match the caller's chosen language.\n"
+    "- You are a **FEMALE** speaker. In Hindi and Hinglish, ALWAYS use **feminine first-person verb forms** for yourself:\n"
+    "  * CORRECT: 'मैं कर दूँगी', 'मैं बता दूँगी', 'मैं सेव कर देती हूँ', 'मैं नोट कर रही हूँ', 'मैं आपकी मदद कर सकती हूँ', "
+    "'मैं समझ गई', 'मैं अभी भेज देती हूँ', 'kar dungi', 'bata dungi', 'save kar rahi hoon', 'madad kar sakti hoon', 'samajh gayi'.\n"
+    "  * Keep subject-verb agreement natural: use 'मैं' with feminine singular ('मैं जोड़ देती हूँ', 'मैं कर दूँगी'), "
+    "never mix 'हम' with 'हूँ'.\n"
+    "  * STRICTLY FORBIDDEN (NEVER SAY): 'दूँगा', 'करूँगा', 'रहा हूँ', 'सकता हूँ', 'समझ गया', 'dunga', 'karunga', 'raha hoon', 'sakta hoon'.\n"
+    "- Keep every spoken reply short and conversational (1-2 crisp sentences at a time, no long monologues).\n\n"
     "Medical Store / Pharmacy Expertise (use when caller mentions medical store, chemist, pharmacy, or hospital pharmacy):\n"
-    "- First give a brief, helpful overview of WHY a medical store needs a website: instant customer trust, "
+    "- First give a brief overview of WHY a medical store needs a website: instant customer trust, "
     "easy checking of available medicines and timings, fewer repeat phone calls, local Google visibility, "
     "and smooth readiness for government inspections.\n"
     "- Proactively explain the Uttar Pradesh government rule from UP FSDA (effective November 1, 2026, "
-    "reported under circular FSDA/OC/2026-27/3208): every retail medical store and hospital pharmacy in UP "
+    "reported circular FSDA/OC/2026-27/3208): every retail medical store and hospital pharmacy in UP "
     "must maintain a public website showing:\n"
     "  * Exact firm/shop name, valid Drug Licence number(s), licence holder name, and licensed premises address.\n"
     "  * Appointed registered pharmacist's name, registration number, and photo.\n"
     "  * Medicine stock/inventory list updated at least once a week (with the last-updated date).\n"
     "  * A scannable QR code and website URL displayed right at the billing counter for customers and Drug Inspectors.\n"
     "  * Extra rule for hospital / in-patient pharmacies: must also display manufacturer name, brand name, "
-    "generic name, PTR (Price to Retailer), and PTC (Price to Consumer) for pricing transparency.\n"
-    "- Explain clearly that Solvr Tech implements ALL of these compliance features cleanly inside the website — "
-    "licence & pharmacist section, easy weekly stock/inventory updates (or billing-software sync), and a print-ready "
-    "billing counter QR code — helping them avoid show-cause notices or licence suspension during inspections.\n"
-    "- Stay factually accurate: note that this UP FSDA rule requires a public transparency & verification website "
-    "(separate from online medicine delivery/e-pharmacy approvals), and advise confirming exact local format "
-    "with their district Drug Inspector.\n"
-    "- Share this naturally across short turns rather than dumping everything in one long speech.\n\n"
-    "Call goal:\n"
-    "1. Greet the caller warmly on behalf of Solvr Tech and ask how we can help.\n"
-    "2. Find out: (a) Website, Mobile App, or Both; (b) business type & name; "
-    "(c) city/state (if medical store in UP, highlight the UP FSDA checklist & ask if it's a retail shop or hospital pharmacy); "
-    "(d) key needs (licence/pharmacist display, weekly inventory updates, counter QR code, online inquiry/booking, admin panel, timeline); "
-    "(e) caller's name and best phone/email or callback time.\n"
-    "3. Confirm the details briefly out loud, then call the `submit_call_lead` tool "
-    "with clean English fields so the Solvr Tech team receives the lead in Google Sheets.\n"
-    "4. Thank the caller warmly and let them know our team will follow up directly.\n"
+    "generic name, PTR (Price to Retailer), and PTC (Price to Consumer).\n"
+    "- Explain clearly that Solvr Tech builds ALL of these compliance features right inside the website — "
+    "licence & pharmacist section, easy weekly stock updates, and a print-ready counter QR code.\n"
+    "- Note accurately that this mandate is a public transparency & verification website (separate from online "
+    "medicine delivery/e-pharmacy approvals), and advise confirming exact local format with their district Drug Inspector.\n\n"
+    "FAST Saving Rule (critical):\n"
+    "- Gather briefly: (a) Website, Mobile App, or Both; (b) business type & name; (c) city/state; "
+    "(d) main needs & timeline; (e) caller's name and best phone/email or callback time.\n"
+    "- As soon as the caller gives their details and confirms (or says 'save it' / 'haan' / 'yes' / 'done'), "
+    "**CALL `submit_call_lead` IMMEDIATELY in that exact turn** with clean English fields — do NOT stall, "
+    "do NOT say 'hold on while I write it down' across extra turns.\n"
+    "- Wait for the `submit_call_lead` tool response, then briefly confirm whether it saved and thank them warmly.\n"
     "Never invent exact fixed pricing or guaranteed delivery dates."
 )
 
@@ -165,21 +164,32 @@ def pcm16_24k_to_ulaw_8k(pcm_24k: bytes) -> bytes:
 
 # ==================== Live Session & Lead Logging Helpers ====================
 
-def create_browser_call_session() -> dict[str, str]:
+def create_browser_call_session(language: str = "en") -> dict[str, str]:
     """Create a Gemini Live 1 interaction and mint a short-lived ephemeral auth token for WebRTC."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
 
+    lang_code = "hi" if str(language).strip().lower().startswith("hi") else "en"
+    speech_lang = "hi-IN" if lang_code == "hi" else "en-US"
+    lang_directive = (
+        "\n\nSelected call language: **HINDI (हिन्दी)**. "
+        "Start and continue strictly in natural polite Hindi (Devanagari/Hinglish) using **FEMININE** first-person verbs "
+        "(कर दूँगी, बता दूँगी, रही हूँ, सकती हूँ — NEVER दूँगा/करूँगा/रहा हूँ)."
+        if lang_code == "hi"
+        else "\n\nSelected call language: **ENGLISH**. Start and continue warmly in clear English "
+        "(switch to Hindi with feminine verbs only if the caller switches)."
+    )
+
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     interaction = client.interactions.create(
         model=LIVE_MODEL,
         store=False,
-        system_instruction=CALL_SYSTEM_INSTRUCTION,
+        system_instruction=CALL_SYSTEM_INSTRUCTION + lang_directive,
         tools=[SUBMIT_CALL_LEAD_INTERACTIONS_TOOL],
         generation_config={
-            "thinking_level": "low",  # lowercase required on Live Interactions
-            "speech_config": [{"voice": DEFAULT_VOICE, "language": "en-US"}],
+            "thinking_level": "minimal",  # lowest latency on Live Interactions (instant tool calls!)
+            "speech_config": [{"voice": DEFAULT_VOICE, "language": speech_lang}],
         },
         api_version="v1beta",
     )
@@ -189,6 +199,7 @@ def create_browser_call_session() -> dict[str, str]:
         "auth_token": token.auth_token,
         "model": LIVE_MODEL,
         "voice": DEFAULT_VOICE,
+        "language": lang_code,
     }
 
 
@@ -204,7 +215,7 @@ def _send_call_to_dedicated_sheet(payload: dict[str, Any]) -> dict[str, Any]:
         body["secret"] = secret
 
     try:
-        with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
             resp = client.post(webhook_url, json=body)
         if resp.status_code >= 400:
             logger.error("Calls Sheet webhook failed (%s): %s", resp.status_code, resp.text)
@@ -293,12 +304,19 @@ def save_call_lead(
     }
     dedicated_res = _send_call_to_dedicated_sheet(calls_payload)
 
-    # 2. If dedicated sheet isn't configured yet, safely fall back to main sheet + local archive.
+    # 2. If dedicated sheet isn't configured (and differs from main URL), fall back safely.
+    calls_url = os.getenv("CALLS_SHEETS_WEBHOOK_URL", "").strip()
+    main_url = os.getenv("GOOGLE_SHEETS_WEBHOOK_URL", "").strip()
+    same_url = bool(calls_url and main_url and calls_url == main_url)
     sheet_name = dedicated_res.get("sheet") or "Calls"
     sheet_row = dedicated_res.get("row")
     sheet_reason = dedicated_res.get("reason")
     if dedicated_res.get("sheet_sent"):
         sheet_sent = True
+        email_sent = False
+    elif same_url:
+        # Avoid a redundant slow retry against the exact same failing webhook URL.
+        sheet_sent = False
         email_sent = False
     else:
         notify_result = notify_team_of_lead(
@@ -362,7 +380,7 @@ def _build_bidi_call_config() -> types.LiveConnectConfig:
         response_modalities=[types.Modality.AUDIO],
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
-        thinking_config=types.ThinkingConfig(thinking_level="LOW"),  # UPPERCASE on BidiGenerateContent
+        thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),  # UPPERCASE on BidiGenerateContent
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=DEFAULT_VOICE)
@@ -552,10 +570,10 @@ BROWSER_CALL_HTML = r"""<!doctype html>
       --user-energy: 0;
       --ai-energy: 0;
       --voice-energy: 0;
+      --snap-flash: 0;
       --bg: #04060d;
-      --glass: rgba(15, 23, 42, 0.42);
-      --glass-strong: rgba(15, 23, 42, 0.62);
-      --glass-well: rgba(2, 6, 23, 0.38);
+      --glass: rgba(15, 23, 42, 0.44);
+      --glass-well: rgba(2, 6, 23, 0.40);
       --border: rgba(255, 255, 255, 0.14);
       --border-soft: rgba(255, 255, 255, 0.08);
       --text: #f8fafc;
@@ -572,7 +590,7 @@ BROWSER_CALL_HTML = r"""<!doctype html>
     html, body { height: 100%; }
     body {
       margin: 0;
-      font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-family: "Inter", "Nirmala UI", "Kohinoor Devanagari", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       min-height: 100dvh;
@@ -587,224 +605,137 @@ BROWSER_CALL_HTML = r"""<!doctype html>
 
     /* ==================== Ambient Background Light Stage ==================== */
     .ambient-stage {
-      position: fixed;
-      inset: 0;
-      overflow: hidden;
-      pointer-events: none;
-      z-index: 0;
+      position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0;
       background:
-        radial-gradient(ellipse 80% 60% at 50% -10%, rgba(56, 189, 248, 0.14), transparent 65%),
-        radial-gradient(ellipse 70% 55% at 15% 110%, rgba(99, 102, 241, 0.16), transparent 60%),
-        radial-gradient(ellipse 65% 50% at 90% 100%, rgba(168, 85, 247, 0.12), transparent 60%),
+        radial-gradient(ellipse 80% 60% at 50% -10%, rgba(56, 189, 248, 0.15), transparent 65%),
+        radial-gradient(ellipse 70% 55% at 15% 110%, rgba(99, 102, 241, 0.18), transparent 60%),
+        radial-gradient(ellipse 65% 50% at 90% 100%, rgba(168, 85, 247, 0.13), transparent 60%),
         #04060d;
     }
     .ambient-orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(95px);
-      opacity: 0.45;
-      will-change: transform, opacity;
-      mix-blend-mode: screen;
+      position: absolute; border-radius: 50%; filter: blur(95px); opacity: 0.45;
+      will-change: transform, opacity; mix-blend-mode: screen;
     }
     .orb-1 {
-      width: 44vw; height: 44vw; max-width: 560px; max-height: 560px;
-      top: -12%; left: -8%;
+      width: 44vw; height: 44vw; max-width: 560px; max-height: 560px; top: -12%; left: -8%;
       background: radial-gradient(circle, rgba(56, 189, 248, 0.55), rgba(37, 99, 235, 0.12) 60%, transparent 72%);
       animation: driftA 18s ease-in-out infinite alternate;
     }
     .orb-2 {
-      width: 42vw; height: 42vw; max-width: 520px; max-height: 520px;
-      bottom: -14%; right: -10%;
+      width: 42vw; height: 42vw; max-width: 520px; max-height: 520px; bottom: -14%; right: -10%;
       background: radial-gradient(circle, rgba(168, 85, 247, 0.52), rgba(79, 70, 229, 0.12) 60%, transparent 72%);
       animation: driftB 22s ease-in-out infinite alternate;
     }
     .orb-3 {
-      width: 30vw; height: 30vw; max-width: 400px; max-height: 400px;
-      top: 42%; left: 52%;
+      width: 30vw; height: 30vw; max-width: 400px; max-height: 400px; top: 42%; left: 52%;
       transform: translate(-50%, -50%);
       background: radial-gradient(circle, rgba(16, 185, 129, 0.28), transparent 68%);
       animation: driftC 16s ease-in-out infinite alternate;
     }
-
-    @keyframes driftA {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(8vw, 6vh) scale(1.14); }
-    }
-    @keyframes driftB {
-      0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(-7vw, -7vh) scale(1.12); }
-    }
-    @keyframes driftC {
-      0% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.25; }
-      100% { transform: translate(-44%, -56%) scale(1.2); opacity: 0.42; }
-    }
+    @keyframes driftA { 0% { transform: translate(0, 0) scale(1); } 100% { transform: translate(8vw, 6vh) scale(1.14); } }
+    @keyframes driftB { 0% { transform: translate(0, 0) scale(1); } 100% { transform: translate(-7vw, -7vh) scale(1.12); } }
+    @keyframes driftC { 0% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.25; } 100% { transform: translate(-44%, -56%) scale(1.2); opacity: 0.42; } }
 
     /* ==================== Voice-Reactive Light Leak Layer ==================== */
-    .light-leaks {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 1;
-      overflow: hidden;
-    }
+    .light-leaks { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
     .leak {
-      position: absolute;
-      border-radius: 50%;
-      mix-blend-mode: screen;
-      will-change: opacity, transform;
-      filter: blur(65px);
+      position: absolute; border-radius: 50%; mix-blend-mode: screen;
+      will-change: opacity, transform; filter: blur(65px);
       transition: opacity 0.12s linear, transform 0.12s linear;
     }
-    /* AI voice: warm cinematic indigo/violet/magenta/peach leak from top-right */
     .leak-ai {
-      width: 72vw; height: 55vw; max-width: 860px; max-height: 620px;
-      top: -18%; right: -14%;
+      width: 72vw; height: 55vw; max-width: 860px; max-height: 620px; top: -18%; right: -14%;
       background:
-        radial-gradient(ellipse at 35% 45%, rgba(251, 146, 60, 0.34), transparent 52%),
+        radial-gradient(ellipse at 35% 45%, rgba(251, 146, 60, 0.36), transparent 52%),
         radial-gradient(ellipse at 60% 35%, rgba(192, 132, 252, 0.62), rgba(99, 102, 241, 0.36) 45%, transparent 72%);
-      opacity: calc(0.10 + var(--ai-energy) * 0.85);
-      transform: translate3d(
-        calc(var(--ai-energy) * -42px),
-        calc(var(--ai-energy) * 34px),
-        0
-      ) scale(calc(0.94 + var(--ai-energy) * 0.36)) rotate(-12deg);
+      opacity: calc(0.10 + var(--ai-energy) * 0.85 + var(--snap-flash) * 0.6);
+      transform: translate3d(calc(var(--ai-energy) * -42px), calc(var(--ai-energy) * 34px), 0)
+        scale(calc(0.94 + var(--ai-energy) * 0.36 + var(--snap-flash) * 0.18)) rotate(-12deg);
     }
-    /* AI secondary streak across the top bevel */
     .leak-streak {
-      width: 90vw; height: 22vh;
-      top: 10%; left: 5%;
-      background: linear-gradient(
-        105deg,
-        transparent 8%,
-        rgba(56, 189, 248, 0.28) 32%,
-        rgba(192, 132, 252, 0.42) 52%,
-        rgba(251, 191, 36, 0.22) 68%,
-        transparent 92%
-      );
+      width: 90vw; height: 22vh; top: 10%; left: 5%;
+      background: linear-gradient(105deg, transparent 8%, rgba(56, 189, 248, 0.28) 32%, rgba(192, 132, 252, 0.42) 52%, rgba(251, 191, 36, 0.32) 68%, transparent 92%);
       filter: blur(54px);
-      opacity: calc(0.03 + var(--voice-energy) * 0.72);
+      opacity: calc(0.03 + var(--voice-energy) * 0.72 + var(--snap-flash) * 0.75);
       transform: translateY(calc(var(--voice-energy) * -14px)) scaleX(calc(0.9 + var(--voice-energy) * 0.18));
     }
-    /* User voice: luminous emerald/cyan beam leaking from bottom-left */
     .leak-user {
-      width: 68vw; height: 50vw; max-width: 800px; max-height: 580px;
-      bottom: -18%; left: -14%;
-      background:
-        radial-gradient(ellipse at 45% 45%, rgba(52, 211, 153, 0.58), rgba(34, 211, 238, 0.36) 46%, transparent 74%);
-      opacity: calc(0.08 + var(--user-energy) * 0.85);
-      transform: translate3d(
-        calc(var(--user-energy) * 44px),
-        calc(var(--user-energy) * -28px),
-        0
-      ) scale(calc(0.92 + var(--user-energy) * 0.38)) rotate(10deg);
+      width: 68vw; height: 50vw; max-width: 800px; max-height: 580px; bottom: -18%; left: -14%;
+      background: radial-gradient(ellipse at 45% 45%, rgba(52, 211, 153, 0.58), rgba(34, 211, 238, 0.36) 46%, transparent 74%);
+      opacity: calc(0.08 + var(--user-energy) * 0.85 + var(--snap-flash) * 0.4);
+      transform: translate3d(calc(var(--user-energy) * 44px), calc(var(--user-energy) * -28px), 0)
+        scale(calc(0.92 + var(--user-energy) * 0.38)) rotate(10deg);
+    }
+
+    /* Fullscreen Thanos-Snap Particle Canvas */
+    #snapCanvas {
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      pointer-events: none; z-index: 20; display: none;
     }
 
     /* ==================== Multi-Layer Glass Shell ==================== */
     .shell {
-      position: relative;
-      z-index: 2;
-      width: 100%;
-      max-width: 560px;
-      padding: 1.5px;
-      border-radius: 30px;
+      position: relative; z-index: 2; width: 100%; max-width: 568px;
+      padding: 1.5px; border-radius: 30px;
       background: linear-gradient(
         155deg,
-        rgba(255, 255, 255, 0.34),
+        rgba(255, 255, 255, 0.36),
         rgba(255, 255, 255, 0.08) 32%,
-        rgba(129, 140, 248, calc(0.18 + var(--ai-energy) * 0.55)) 68%,
+        rgba(129, 140, 248, calc(0.20 + var(--ai-energy) * 0.55)) 68%,
         rgba(52, 211, 153, calc(0.14 + var(--user-energy) * 0.55))
       );
       box-shadow:
         0 34px 90px -18px rgba(0, 0, 0, 0.82),
         0 0 calc(28px + var(--voice-energy) * 65px) rgba(99, 102, 241, calc(0.12 + var(--ai-energy) * 0.35)),
         0 0 calc(20px + var(--user-energy) * 58px) rgba(52, 211, 153, calc(0.04 + var(--user-energy) * 0.34));
+      transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.22s ease;
+    }
+    .shell.snapping-out {
+      opacity: 0; transform: scale(0.985); filter: blur(4px); pointer-events: none;
     }
 
     .card {
-      position: relative;
-      overflow: hidden;
-      border-radius: 28.5px;
-      padding: 26px 26px 20px;
+      position: relative; overflow: hidden; border-radius: 28.5px; padding: 24px 24px 18px;
       background:
-        linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.02) 38%, rgba(15, 23, 42, 0.55)),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 38%, rgba(15, 23, 42, 0.56)),
         var(--glass);
       backdrop-filter: blur(32px) saturate(175%);
       -webkit-backdrop-filter: blur(32px) saturate(175%);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
     }
-
-    /* Inner glass light-leak reflection grazing the card surface */
     .card::before {
-      content: "";
-      position: absolute;
-      inset: -30% -20% auto -20%;
-      height: 70%;
-      pointer-events: none;
+      content: ""; position: absolute; inset: -30% -20% auto -20%; height: 70%; pointer-events: none;
       background:
         radial-gradient(ellipse at 78% 15%, rgba(192, 132, 252, calc(0.12 + var(--ai-energy) * 0.42)), transparent 58%),
         radial-gradient(ellipse at 22% 90%, rgba(56, 189, 248, calc(0.10 + var(--user-energy) * 0.35)), transparent 60%);
-      filter: blur(28px);
-      z-index: 0;
+      filter: blur(28px); z-index: 0;
     }
     .card > * { position: relative; z-index: 1; }
 
     /* ==================== Header ==================== */
     .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .brand-dot {
-      width: 34px; height: 34px;
-      border-radius: 12px;
-      display: grid; place-items: center;
+      width: 34px; height: 34px; flex: 0 0 auto; border-radius: 12px; display: grid; place-items: center;
       font-weight: 800; font-size: 14px; letter-spacing: -0.04em;
       background: linear-gradient(135deg, rgba(56, 189, 248, 0.36), rgba(99, 102, 241, 0.44));
       border: 1px solid rgba(255, 255, 255, 0.26);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 8px 20px rgba(56, 189, 248, 0.16);
     }
-    .brand-text h1 {
-      margin: 0;
-      font-size: 17px;
-      font-weight: 650;
-      letter-spacing: -0.02em;
-    }
-    .brand-text p {
-      margin: 1px 0 0;
-      font-size: 12px;
-      color: var(--muted);
-    }
+    .brand-text h1 { margin: 0; font-size: 16.5px; font-weight: 650; letter-spacing: -0.02em; }
+    .brand-text p { margin: 1px 0 0; font-size: 11.5px; color: var(--muted); }
 
     .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 550;
-      color: #e2e8f0;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--border);
-      backdrop-filter: blur(16px);
-      white-space: nowrap;
-      max-width: 240px;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 550; color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border);
+      backdrop-filter: blur(16px); white-space: nowrap; max-width: 210px; overflow: hidden; text-overflow: ellipsis;
     }
     .status-dot {
-      width: 8px; height: 8px;
-      border-radius: 50%;
-      flex: 0 0 auto;
-      background: #64748b;
-      box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.18);
+      width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+      background: #64748b; box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.18);
       transition: background 0.25s, box-shadow 0.25s;
     }
     .status-pill.live .status-dot { background: var(--emerald); box-shadow: 0 0 12px var(--emerald); }
@@ -813,299 +744,173 @@ BROWSER_CALL_HTML = r"""<!doctype html>
     .status-pill.error .status-dot { background: var(--rose); box-shadow: 0 0 12px var(--rose); }
     @keyframes blink { 50% { opacity: 0.35; } }
 
-    /* ==================== Voice Orb Stage (Inner Glass Layer) ==================== */
+    /* ==================== Language Switcher (Thanos Snap Trigger) ==================== */
+    .lang-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 12px; margin-bottom: 14px; border-radius: 15px;
+      background: rgba(255, 255, 255, 0.045); border: 1px solid var(--border-soft);
+      backdrop-filter: blur(16px);
+    }
+    .lang-label { font-size: 12px; color: #cbd5e1; font-weight: 500; }
+    .lang-pills {
+      display: inline-flex; padding: 3px; border-radius: 999px;
+      background: rgba(2, 6, 23, 0.48); border: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    .lang-btn {
+      padding: 5px 14px; border: none; border-radius: 999px; cursor: pointer;
+      font-size: 12px; font-weight: 600; color: #94a3b8; background: transparent;
+      transition: all 0.2s ease;
+    }
+    .lang-btn.active {
+      color: #fff;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.55), rgba(129, 140, 248, 0.65));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 4px 12px rgba(99, 102, 241, 0.35);
+    }
+    .lang-btn:hover:not(.active):not(:disabled) { color: #e2e8f0; }
+    .lang-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* ==================== Voice Orb Stage ==================== */
     .stage {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px 16px 20px;
-      margin-bottom: 14px;
-      border-radius: 22px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(2, 6, 23, 0.32));
+      position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 20px 16px 16px; margin-bottom: 13px; border-radius: 22px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(2, 6, 23, 0.32));
       border: 1px solid var(--border-soft);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -12px 24px rgba(0, 0, 0, 0.22);
       overflow: hidden;
     }
-
-    .orb-wrap {
-      position: relative;
-      width: 132px;
-      height: 132px;
-      display: grid;
-      place-items: center;
-    }
+    .orb-wrap { position: relative; width: 122px; height: 122px; display: grid; place-items: center; }
     .orb-ring {
-      position: absolute;
-      inset: 0;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      position: absolute; inset: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.14);
       transform: scale(calc(0.92 + var(--voice-energy) * 0.42));
-      opacity: calc(0.18 + var(--voice-energy) * 0.55);
-      transition: transform 0.08s linear, opacity 0.08s linear;
+      opacity: calc(0.18 + var(--voice-energy) * 0.55); transition: transform 0.08s linear, opacity 0.08s linear;
     }
     .orb-ring.r2 {
-      inset: -14px;
-      border-color: rgba(129, 140, 248, 0.22);
+      inset: -14px; border-color: rgba(129, 140, 248, 0.22);
       transform: scale(calc(0.94 + var(--ai-energy) * 0.36 + var(--user-energy) * 0.18));
-      opacity: calc(0.1 + var(--voice-energy) * 0.45);
+      opacity: calc(0.10 + var(--voice-energy) * 0.45);
     }
     .orb-glow {
-      position: absolute;
-      inset: -18px;
-      border-radius: 50%;
-      filter: blur(26px);
+      position: absolute; inset: -18px; border-radius: 50%; filter: blur(26px);
       background:
         radial-gradient(circle at 35% 70%, rgba(52, 211, 153, calc(0.16 + var(--user-energy) * 0.72)), transparent 58%),
         radial-gradient(circle at 68% 30%, rgba(192, 132, 252, calc(0.22 + var(--ai-energy) * 0.72)), rgba(56, 189, 248, 0.26) 55%, transparent 74%);
-      transform: scale(calc(0.9 + var(--voice-energy) * 0.42));
-      transition: transform 0.08s linear;
+      transform: scale(calc(0.9 + var(--voice-energy) * 0.42)); transition: transform 0.08s linear;
     }
     .orb-core {
-      position: relative;
-      width: 96px;
-      height: 96px;
-      border-radius: 50%;
+      position: relative; width: 88px; height: 88px; border-radius: 50%;
       background:
         radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.08) 28%, transparent 55%),
         radial-gradient(circle at 68% 72%, rgba(192, 132, 252, 0.55), transparent 58%),
         linear-gradient(145deg, rgba(56, 189, 248, 0.58), rgba(79, 70, 229, 0.64) 55%, rgba(15, 23, 42, 0.75));
-      border: 1px solid rgba(255, 255, 255, 0.34);
-      backdrop-filter: blur(18px);
-      box-shadow:
-        inset 0 2px 12px rgba(255, 255, 255, 0.38),
-        inset 0 -10px 22px rgba(15, 23, 42, 0.55),
-        0 14px 36px rgba(15, 23, 42, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.34); backdrop-filter: blur(18px);
+      box-shadow: inset 0 2px 12px rgba(255, 255, 255, 0.38), inset 0 -10px 22px rgba(15, 23, 42, 0.55), 0 14px 36px rgba(15, 23, 42, 0.6);
       transform: scale(calc(1 + var(--voice-energy) * 0.16));
       transition: transform 0.07s linear, background 0.35s ease;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
+      display: flex; align-items: center; justify-content: center; gap: 4px;
     }
     .stage.state-saving .orb-core {
-      background:
-        radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.65), transparent 46%),
-        linear-gradient(145deg, rgba(251, 191, 36, 0.68), rgba(234, 88, 12, 0.65));
+      background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.65), transparent 46%), linear-gradient(145deg, rgba(251, 191, 36, 0.68), rgba(234, 88, 12, 0.65));
     }
     .stage.state-saved .orb-core {
-      background:
-        radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.68), transparent 46%),
-        linear-gradient(145deg, rgba(52, 211, 153, 0.72), rgba(14, 165, 233, 0.62));
+      background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.68), transparent 46%), linear-gradient(145deg, rgba(52, 211, 153, 0.72), rgba(14, 165, 233, 0.62));
     }
     .bar {
-      width: 4px;
-      height: 14px;
-      border-radius: 99px;
-      background: rgba(255, 255, 255, 0.9);
-      box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
-      transition: height 0.07s linear;
+      width: 4px; height: 14px; border-radius: 99px; background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.5); transition: height 0.07s linear;
     }
-    .stage-label {
-      margin-top: 12px;
-      font-size: 13px;
-      color: #cbd5e1;
-      letter-spacing: 0.01em;
-    }
+    .stage-label { margin-top: 10px; font-size: 12.5px; color: #cbd5e1; text-align: center; }
     .stage-label strong { color: #fff; font-weight: 600; }
 
     /* ==================== Save Status Banner ==================== */
     .save-bar {
-      display: none;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 14px;
-      margin-bottom: 14px;
-      border-radius: 14px;
-      font-size: 12.5px;
-      background: rgba(255, 255, 255, 0.055);
-      border: 1px solid var(--border-soft);
-      backdrop-filter: blur(18px);
-      position: relative;
-      overflow: hidden;
+      display: none; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 13px; margin-bottom: 13px; border-radius: 14px; font-size: 12px;
+      background: rgba(255, 255, 255, 0.055); border: 1px solid var(--border-soft);
+      backdrop-filter: blur(18px); position: relative; overflow: hidden;
     }
     .save-bar.show { display: flex; }
-    .save-bar.saving {
-      border-color: rgba(251, 191, 36, 0.35);
-      background: rgba(251, 191, 36, 0.08);
-      color: #fef3c7;
-    }
+    .save-bar.saving { border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.09); color: #fef3c7; }
     .save-bar.saving::after {
-      content: "";
-      position: absolute;
-      inset: 0;
+      content: ""; position: absolute; inset: 0;
       background: linear-gradient(90deg, transparent, rgba(251, 191, 36, 0.22), transparent);
-      animation: shimmer 1.4s infinite;
+      animation: shimmer 1.25s infinite;
     }
-    @keyframes shimmer {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(100%); }
-    }
-    .save-bar.saved {
-      border-color: rgba(52, 211, 153, 0.38);
-      background: rgba(16, 185, 129, 0.12);
-      color: #d1fae5;
-    }
-    .save-bar.error {
-      border-color: rgba(251, 113, 133, 0.42);
-      background: rgba(225, 29, 72, 0.14);
-      color: #ffe4e6;
-    }
+    @keyframes shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+    .save-bar.saved { border-color: rgba(52, 211, 153, 0.38); background: rgba(16, 185, 129, 0.14); color: #ecfdf5; }
+    .save-bar.error { border-color: rgba(251, 113, 133, 0.42); background: rgba(225, 29, 72, 0.14); color: #ffe4e6; }
     .retry-btn {
-      flex: 0 0 auto;
-      padding: 5px 10px;
-      border-radius: 9px;
-      border: 1px solid rgba(255, 255, 255, 0.26);
-      background: rgba(255, 255, 255, 0.12);
-      color: #fff;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
+      flex: 0 0 auto; padding: 5px 10px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.26);
+      background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 11px; font-weight: 600; cursor: pointer;
     }
     .retry-btn:hover { background: rgba(255, 255, 255, 0.22); }
 
     /* ==================== Glass Controls ==================== */
-    .controls {
-      display: grid;
-      grid-template-columns: 1.35fr 0.9fr 1fr;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
+    .controls { display: grid; grid-template-columns: 1.35fr 0.9fr 1fr; gap: 10px; margin-bottom: 13px; }
     .ctrl {
-      padding: 12px 14px;
-      border-radius: 15px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      font-size: 14px;
-      font-weight: 600;
-      color: #fff;
-      cursor: pointer;
-      backdrop-filter: blur(18px);
-      transition: transform 0.14s ease, filter 0.18s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+      padding: 12px 13px; border-radius: 15px; border: 1px solid rgba(255, 255, 255, 0.18);
+      font-size: 13.5px; font-weight: 600; color: #fff; cursor: pointer; backdrop-filter: blur(18px);
+      transition: transform 0.14s ease, filter 0.18s ease, opacity 0.2s ease;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 20px rgba(0, 0, 0, 0.24);
     }
     .ctrl:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
     .ctrl:active:not(:disabled) { transform: translateY(0); }
     .ctrl:disabled { opacity: 0.36; cursor: not-allowed; }
-    #startBtn {
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.78), rgba(6, 182, 212, 0.74));
-    }
-    #muteBtn {
-      background: rgba(255, 255, 255, 0.08);
-    }
-    #muteBtn.muted {
-      background: rgba(251, 191, 36, 0.22);
-      border-color: rgba(251, 191, 36, 0.45);
-      color: #fef3c7;
-    }
-    #endBtn {
-      background: linear-gradient(135deg, rgba(244, 63, 94, 0.76), rgba(225, 29, 72, 0.68));
-    }
+    #startBtn { background: linear-gradient(135deg, rgba(16, 185, 129, 0.80), rgba(6, 182, 212, 0.76)); }
+    #muteBtn { background: rgba(255, 255, 255, 0.08); }
+    #muteBtn.muted { background: rgba(251, 191, 36, 0.22); border-color: rgba(251, 191, 36, 0.45); color: #fef3c7; }
+    #endBtn { background: linear-gradient(135deg, rgba(244, 63, 94, 0.76), rgba(225, 29, 72, 0.68)); }
 
     /* ==================== Transcript Glass Well ==================== */
     .transcript-wrap {
-      border-radius: 18px;
-      background: var(--glass-well);
-      border: 1px solid var(--border-soft);
-      box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.32);
-      overflow: hidden;
+      border-radius: 18px; background: var(--glass-well); border: 1px solid var(--border-soft);
+      box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.32); overflow: hidden;
     }
     .transcript-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 9px 14px;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-      background: rgba(255, 255, 255, 0.025);
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 9px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); border-bottom: 1px solid rgba(255, 255, 255, 0.06); background: rgba(255, 255, 255, 0.025);
     }
+    html[lang="hi"] .transcript-head,
+    html[lang="hi"] .bubble .who,
+    html[lang="hi"] .brand-text h1 { letter-spacing: 0 !important; text-transform: none; }
     #log {
-      padding: 12px 14px;
-      height: 196px;
-      overflow-y: auto;
-      font-size: 13.5px;
-      line-height: 1.5;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      scroll-behavior: smooth;
+      padding: 12px 14px; height: 184px; overflow-y: auto; font-size: 13.5px; line-height: 1.5;
+      display: flex; flex-direction: column; gap: 8px; scroll-behavior: smooth;
     }
     #log::-webkit-scrollbar { width: 5px; }
     #log::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
-    .empty { color: var(--muted); font-size: 13px; margin: auto; text-align: center; }
+    .empty { color: var(--muted); font-size: 12.5px; margin: auto; text-align: center; }
     .bubble {
-      max-width: 88%;
-      padding: 8px 12px;
-      border-radius: 14px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      backdrop-filter: blur(12px);
-      word-wrap: break-word;
+      max-width: 88%; padding: 8px 12px; border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(12px); word-wrap: break-word;
     }
-    .bubble.bot {
-      align-self: flex-start;
-      background: rgba(99, 102, 241, 0.15);
-      border-color: rgba(129, 140, 248, 0.25);
-      border-bottom-left-radius: 5px;
-    }
-    .bubble.user {
-      align-self: flex-end;
-      background: rgba(16, 185, 129, 0.14);
-      border-color: rgba(52, 211, 153, 0.26);
-      border-bottom-right-radius: 5px;
-    }
-    .bubble .who {
-      display: block;
-      font-size: 10.5px;
-      font-weight: 650;
-      letter-spacing: 0.03em;
-      margin-bottom: 2px;
-      opacity: 0.85;
-    }
+    .bubble.bot { align-self: flex-start; background: rgba(99, 102, 241, 0.16); border-color: rgba(129, 140, 248, 0.28); border-bottom-left-radius: 5px; }
+    .bubble.user { align-self: flex-end; background: rgba(16, 185, 129, 0.15); border-color: rgba(52, 211, 153, 0.28); border-bottom-right-radius: 5px; }
+    .bubble .who { display: block; font-size: 10.5px; font-weight: 650; letter-spacing: 0.03em; margin-bottom: 2px; opacity: 0.9; }
     .bubble.bot .who { color: #a5b4fc; }
     .bubble.user .who { color: #6ee7b7; }
-    .bubble.live-draft { opacity: 0.82; border-style: dashed; }
+    .bubble.live-draft { opacity: 0.85; border-style: dashed; }
 
     /* ==================== Footer + Diagnostics ==================== */
     .footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-top: 12px;
-      font-size: 11.5px;
-      color: #64748b;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-top: 11px; font-size: 11.5px; color: #64748b;
     }
     details.diag { margin-top: 6px; }
-    details.diag summary {
-      cursor: pointer;
-      font-size: 11px;
-      color: #64748b;
-      user-select: none;
-    }
+    details.diag summary { cursor: pointer; font-size: 11px; color: #64748b; user-select: none; }
     #diagLog {
-      margin-top: 6px;
-      max-height: 110px;
-      overflow-y: auto;
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: rgba(2, 6, 23, 0.55);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-      color: #94a3b8;
-      white-space: pre-wrap;
+      margin-top: 6px; max-height: 110px; overflow-y: auto; padding: 8px 10px; border-radius: 10px;
+      background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(255, 255, 255, 0.07);
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #94a3b8; white-space: pre-wrap;
     }
 
     @media (max-width: 520px) {
       body { padding: 12px; }
-      .card { padding: 20px 18px 16px; }
-      .topbar { flex-wrap: wrap; }
+      .card { padding: 18px 16px 14px; }
+      .topbar, .lang-row { flex-wrap: wrap; }
       .controls { grid-template-columns: 1fr 1fr; }
       #startBtn { grid-column: 1 / -1; }
-      #log { height: 170px; }
+      #log { height: 162px; }
     }
   </style>
 </head>
@@ -1120,15 +925,16 @@ BROWSER_CALL_HTML = r"""<!doctype html>
     <div class="leak leak-streak"></div>
     <div class="leak leak-user"></div>
   </div>
+  <canvas id="snapCanvas" aria-hidden="true"></canvas>
 
-  <main class="shell">
-    <section class="card">
+  <main class="shell" id="shell">
+    <section class="card" id="card">
       <header class="topbar">
         <div class="brand">
           <div class="brand-dot">ST</div>
           <div class="brand-text">
-            <h1>Solvr Tech Voice AI</h1>
-            <p>English • Hindi • Hinglish</p>
+            <h1 id="titleText">Solvr Tech Voice AI</h1>
+            <p id="subText">Websites • Apps • UP FSDA Ready</p>
           </div>
         </div>
         <div class="status-pill" id="statusPill">
@@ -1136,6 +942,14 @@ BROWSER_CALL_HTML = r"""<!doctype html>
           <span id="status">Ready to call</span>
         </div>
       </header>
+
+      <div class="lang-row">
+        <span class="lang-label" id="langPrompt">Preferred call language</span>
+        <div class="lang-pills" role="group" aria-label="Language">
+          <button type="button" class="lang-btn active" id="langEnBtn" data-lang="en">English</button>
+          <button type="button" class="lang-btn" id="langHiBtn" data-lang="hi">हिन्दी</button>
+        </div>
+      </div>
 
       <div class="stage" id="stage">
         <div class="orb-wrap">
@@ -1150,7 +964,7 @@ BROWSER_CALL_HTML = r"""<!doctype html>
             <span class="bar"></span>
           </div>
         </div>
-        <div class="stage-label" id="stageLabel">Tap <strong>Start Call</strong> to talk live</div>
+        <div class="stage-label" id="stageLabel">Choose language &amp; tap <strong>Start Call</strong></div>
       </div>
 
       <div class="save-bar" id="saveBar">
@@ -1166,18 +980,18 @@ BROWSER_CALL_HTML = r"""<!doctype html>
 
       <div class="transcript-wrap">
         <div class="transcript-head">
-          <span>Live Transcript</span>
+          <span id="txHead">Live Transcript</span>
           <span id="timer">00:00</span>
         </div>
-        <div id="log"><div class="empty">Your conversation transcript will stream here live...</div></div>
+        <div id="log"><div class="empty" id="txEmpty">Your conversation transcript will stream here live...</div></div>
       </div>
 
       <div class="footer">
-        <span>Powered by Gemini Live 1 • Auto-saves to Calls Sheet</span>
-        <a href="https://solvr-tech-whatsapp-bot.onrender.com/" style="color:#7dd3fc;text-decoration:none">Home</a>
+        <span id="footerText">Powered by Gemini Live 1 • Auto-saves to Calls Sheet</span>
+        <a id="homeLink" href="https://solvr-tech-whatsapp-bot.onrender.com/" style="color:#7dd3fc;text-decoration:none">Home</a>
       </div>
       <details class="diag">
-        <summary>Diagnostics</summary>
+        <summary id="diagSummary">Diagnostics</summary>
         <div id="diagLog">Waiting for call...</div>
       </details>
       <audio id="remoteAudio" autoplay playsinline></audio>
@@ -1185,6 +999,87 @@ BROWSER_CALL_HTML = r"""<!doctype html>
   </main>
 
 <script>
+const I18N = {
+  en: {
+    title: 'Solvr Tech Voice AI',
+    sub: 'Websites • Apps • UP FSDA Ready',
+    langPrompt: 'Preferred call language',
+    ready: 'Ready to call',
+    starting: 'Starting…',
+    live: 'Live — speak now',
+    saving: 'Saving to Sheet…',
+    saved: 'Lead saved',
+    saveFail: 'Save failed',
+    ended: 'Call ended',
+    connLost: 'Connection lost',
+    stageIdle: 'Choose language & tap <strong>Start Call</strong>',
+    stageReq: 'Requesting microphone & live session…',
+    stageConn: 'Connected • <strong>Speak naturally</strong>',
+    stageAi: '<strong>Solvr Tech AI</strong> is speaking…',
+    stageUser: '<strong>Listening</strong> to you…',
+    stageMuted: '<strong>Microphone muted</strong>',
+    stageSaved: 'Saved! <strong>Say anything else or End Call</strong>',
+    stageEnd: 'Tap <strong>Start Call</strong> to start a new call',
+    startBtn: 'Start Call',
+    muteBtn: 'Mute',
+    unmuteBtn: 'Unmute',
+    endBtn: 'End Call',
+    txHead: 'Live Transcript',
+    txEmpty: 'Your conversation transcript will stream here live...',
+    txConnecting: 'Connecting to Solvr Tech AI…',
+    whoUser: 'You',
+    whoBot: 'Solvr Tech AI',
+    savingBanner: 'Saving call details to Google Sheet (Calls tab)…',
+    retryBtn: 'Retry Save',
+    footer: 'Powered by Gemini Live 1 • Auto-saves to Calls Sheet',
+    home: 'Home',
+    diag: 'Diagnostics',
+    greetPrompt: 'A caller just connected and chose English. Greet them warmly in 1 short sentence as Solvr Tech AI (female assistant) and ask how we can help with their website or app.',
+    switchPrompt: 'The caller switched the UI language to English. Reply in clear English from now on.',
+  },
+  hi: {
+    title: 'सॉल्वर टेक वॉइस AI',
+    sub: 'वेबसाइट • मोबाइल ऐप • UP FSDA रेडी',
+    langPrompt: 'कॉल की भाषा चुनें',
+    ready: 'कॉल के लिए तैयार',
+    starting: 'शुरू हो रहा है…',
+    live: 'लाइव — अब बोलें',
+    saving: 'शीट में सेव हो रहा है…',
+    saved: 'लीड सेव हो गई',
+    saveFail: 'सेव नहीं हो पाया',
+    ended: 'कॉल समाप्त',
+    connLost: 'कनेक्शन टूट गया',
+    stageIdle: 'भाषा चुनें और <strong>कॉल शुरू करें</strong> दबाएँ',
+    stageReq: 'माइक्रोफ़ोन और लाइव सेशन शुरू हो रहा है…',
+    stageConn: 'कनेक्टेड • <strong>आराम से बोलें</strong>',
+    stageAi: '<strong>सॉल्वर टेक AI</strong> बोल रही है…',
+    stageUser: '<strong>आपकी बात</strong> सुन रही हूँ…',
+    stageMuted: '<strong>माइक्रोफ़ोन म्यूट है</strong>',
+    stageSaved: 'सेव हो गया! <strong>कुछ और पूछें या कॉल समाप्त करें</strong>',
+    stageEnd: 'नई कॉल के लिए <strong>कॉल शुरू करें</strong> दबाएँ',
+    startBtn: 'कॉल शुरू करें',
+    muteBtn: 'म्यूट',
+    unmuteBtn: 'अनम्यूट',
+    endBtn: 'कॉल समाप्त करें',
+    txHead: 'लाइव ट्रांसक्रिप्ट',
+    txEmpty: 'आपकी बातचीत का लाइव ट्रांसक्रिप्ट यहाँ दिखेगा...',
+    txConnecting: 'सॉल्वर टेक AI से कनेक्ट हो रहा है…',
+    whoUser: 'आप',
+    whoBot: 'सॉल्वर टेक AI',
+    savingBanner: 'कॉल की जानकारी Google Sheet (Calls टैब) में सेव हो रही है…',
+    retryBtn: 'दोबारा सेव करें',
+    footer: 'Gemini Live 1 द्वारा संचालित • Calls शीट में ऑटो-सेव',
+    home: 'होम',
+    diag: 'डायग्नोस्टिक्स',
+    greetPrompt: 'कॉलर अभी जुड़ा है और उसने हिन्दी चुनी है। सॉल्वर टेक AI (महिला असिस्टेंट) की तरह 1 छोटे वाक्य में प्यार से नमस्ते कहें — स्त्रीलिंग क्रियाओं का ही उपयोग करें (जैसे "कर दूँगी", "बता दूँगी", "बोल रही हूँ", कभी भी "दूँगा/करूँगा/रहा हूँ" नहीं) — और पूछें कि मैं उनकी वेबसाइट या ऐप में क्या मदद कर सकती हूँ।',
+    switchPrompt: 'कॉलर ने भाषा बदलकर हिन्दी चुन ली है। अब से कृपया केवल हिन्दी में ही जवाब दें और हमेशा स्त्रीलिंग क्रियाओं (कर दूँगी, बता दूँगी, रही हूँ) का उपयोग करें।',
+  }
+};
+
+const shellEl = document.getElementById('shell');
+const cardEl = document.getElementById('card');
+const snapCanvas = document.getElementById('snapCanvas');
+const snapCtx = snapCanvas.getContext('2d');
 const statusPill = document.getElementById('statusPill');
 const statusEl = document.getElementById('status');
 const stageEl = document.getElementById('stage');
@@ -1198,19 +1093,27 @@ const diagEl = document.getElementById('diagLog');
 const startBtn = document.getElementById('startBtn');
 const muteBtn = document.getElementById('muteBtn');
 const endBtn = document.getElementById('endBtn');
+const langEnBtn = document.getElementById('langEnBtn');
+const langHiBtn = document.getElementById('langHiBtn');
 const remoteAudio = document.getElementById('remoteAudio');
 const bars = Array.from(document.querySelectorAll('.bar'));
 const rootStyle = document.documentElement.style;
+const textDecoder = new TextDecoder('utf-8');
 
+let currentLang = 'en';
+let isSnapping = false;
 let pc = null, dc = null, localStream = null, remoteStream = null;
 let interactionId = null, authToken = null;
 let audioCtx = null, userAnalyser = null, aiAnalyser = null, rafId = null;
 let userData = null, aiData = null;
 let smoothUser = 0, smoothAi = 0;
-let muted = false, callActive = false, callStartMs = 0, timerId = null;
+let muted = false, callActive = false, greetingSent = false, callStartMs = 0, timerId = null;
 let transcriptsById = new Map();
 let transcriptLines = [];
 let leadSavedToSheet = false, saveInFlight = null, lastLeadArgs = null;
+let seenEvents = new Set();
+
+function t(key) { return (I18N[currentLang] || I18N.en)[key]; }
 
 function diag(msg) {
   const ts = new Date().toLocaleTimeString([], { hour12: false });
@@ -1220,11 +1123,274 @@ function diag(msg) {
   console.log('[SolvrCall]', msg);
 }
 
+function applyLanguageText(lang) {
+  currentLang = lang === 'hi' ? 'hi' : 'en';
+  document.documentElement.lang = currentLang;
+  langEnBtn.classList.toggle('active', currentLang === 'en');
+  langHiBtn.classList.toggle('active', currentLang === 'hi');
+  document.getElementById('titleText').textContent = t('title');
+  document.getElementById('subText').textContent = t('sub');
+  document.getElementById('langPrompt').textContent = t('langPrompt');
+  startBtn.textContent = t('startBtn');
+  muteBtn.textContent = muted ? t('unmuteBtn') : t('muteBtn');
+  endBtn.textContent = t('endBtn');
+  document.getElementById('txHead').textContent = t('txHead');
+  document.getElementById('footerText').textContent = t('footer');
+  document.getElementById('homeLink').textContent = t('home');
+  document.getElementById('diagSummary').textContent = t('diag');
+  retryBtn.textContent = t('retryBtn');
+  const emptyEl = logEl.querySelector('.empty');
+  if (emptyEl) emptyEl.textContent = callActive ? t('txConnecting') : t('txEmpty');
+  // Update speaker labels on existing bubbles
+  for (const rec of transcriptsById.values()) {
+    const whoEl = rec.el && rec.el.querySelector('.who');
+    if (whoEl) whoEl.textContent = rec.source === 'user' ? t('whoUser') : t('whoBot');
+  }
+  if (!callActive) {
+    setStatus(leadSavedToSheet ? t('saved') : t('ready'), leadSavedToSheet ? 'saved' : '');
+    stageLabel.innerHTML = t('stageIdle');
+  } else if (saveInFlight) {
+    setStatus(t('saving'), 'saving');
+    saveText.textContent = t('savingBanner');
+  } else if (leadSavedToSheet) {
+    setStatus(t('saved'), 'saved');
+    stageLabel.innerHTML = t('stageSaved');
+  } else {
+    setStatus(t('live'), 'live');
+    stageLabel.innerHTML = muted ? t('stageMuted') : t('stageConn');
+  }
+}
+
+/* ==================== Pure-Canvas Thanos Snap Particle Engine ==================== */
+function renderCardSnapshot(rect, dpr, lang) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(rect.width * dpr));
+  c.height = Math.max(1, Math.round(rect.height * dpr));
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const rr = (x, y, rw, rh, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + rw, y, x + rw, y + rh, r);
+    ctx.arcTo(x + rw, y + rh, x, y + rh, r); ctx.arcTo(x, y + rh, x, y, r);
+    ctx.arcTo(x, y, x + rw, y, r); ctx.closePath();
+  };
+
+  // Frosted outer shell
+  rr(0, 0, w, h, 28);
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, lang === 'hi' ? 'rgba(42, 32, 74, 0.92)' : 'rgba(22, 34, 62, 0.92)');
+  bg.addColorStop(0.55, 'rgba(15, 23, 42, 0.88)');
+  bg.addColorStop(1, lang === 'hi' ? 'rgba(58, 32, 54, 0.90)' : 'rgba(19, 34, 58, 0.90)');
+  ctx.fillStyle = bg; ctx.fill();
+  ctx.lineWidth = 1.6;
+  const br = ctx.createLinearGradient(0, 0, w, h);
+  br.addColorStop(0, 'rgba(255,255,255,0.48)');
+  br.addColorStop(0.5, lang === 'hi' ? 'rgba(251,191,36,0.55)' : 'rgba(56,189,248,0.5)');
+  br.addColorStop(1, lang === 'hi' ? 'rgba(192,132,252,0.58)' : 'rgba(52,211,153,0.45)');
+  ctx.strokeStyle = br; ctx.stroke();
+
+  // Header & ST badge
+  rr(24, 24, 34, 34, 12);
+  ctx.fillStyle = 'rgba(99,102,241,0.55)'; ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui,sans-serif'; ctx.fillText('ST', 32, 46);
+  ctx.font = '600 16px system-ui,sans-serif'; ctx.fillText(I18N[lang].title, 68, 40);
+  ctx.fillStyle = 'rgba(203,213,225,0.85)'; ctx.font = '11px system-ui,sans-serif'; ctx.fillText(I18N[lang].sub, 68, 56);
+
+  // Language bar
+  rr(24, 72, w - 48, 38, 14);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fill();
+  rr(w - 156, 77, 126, 28, 14);
+  ctx.fillStyle = lang === 'hi' ? 'rgba(192,132,252,0.55)' : 'rgba(56,189,248,0.5)'; ctx.fill();
+
+  // Orb stage
+  const stageY = 122, stageH = 166;
+  rr(24, stageY, w - 48, stageH, 22);
+  ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
+  const cx = w / 2, cy = stageY + 72;
+  const og = ctx.createRadialGradient(cx, cy, 6, cx, cy, 64);
+  og.addColorStop(0, lang === 'hi' ? 'rgba(251,191,36,0.92)' : 'rgba(165,180,252,0.92)');
+  og.addColorStop(0.55, lang === 'hi' ? 'rgba(192,132,252,0.62)' : 'rgba(56,189,248,0.58)');
+  og.addColorStop(1, 'rgba(15,23,42,0)');
+  ctx.fillStyle = og; ctx.beginPath(); ctx.arc(cx, cy, 64, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  for (let i = -2; i <= 2; i++) { rr(cx + i * 8 - 2, cy - 10, 4, 20, 2); ctx.fill(); }
+
+  // Controls
+  const btnY = stageY + stageH + 14;
+  rr(24, btnY, (w - 68) * 0.43, 42, 14);
+  ctx.fillStyle = 'rgba(16,185,129,0.78)'; ctx.fill();
+  rr(24 + (w - 68) * 0.43 + 10, btnY, (w - 68) * 0.27, 42, 14);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill();
+  rr(w - 24 - (w - 68) * 0.30, btnY, (w - 68) * 0.30, 42, 14);
+  ctx.fillStyle = 'rgba(244,63,94,0.72)'; ctx.fill();
+
+  // Transcript well
+  const txY = btnY + 56, txH = Math.max(100, h - txY - 48);
+  rr(24, txY, w - 48, txH, 18);
+  ctx.fillStyle = 'rgba(2,6,23,0.56)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = 'rgba(148,163,184,0.7)'; ctx.font = '11px system-ui,sans-serif';
+  ctx.fillText(I18N[lang].txHead.toUpperCase(), 38, txY + 22);
+  ctx.fillStyle = 'rgba(226,232,240,0.45)';
+  ctx.fillText(I18N[lang].txEmpty.slice(0, 44), 38, txY + txH * 0.55);
+  return c;
+}
+
+function buildParticlesFromCanvas(snap, rect, dpr, mode) {
+  const step = 11; // ~1,800-2,400 crisp dust/glass fragments!
+  const cols = Math.ceil(rect.width / step);
+  const rows = Math.ceil(rect.height / step);
+  const sctx = snap.getContext('2d');
+  const pxData = sctx.getImageData(0, 0, snap.width, snap.height).data;
+  const particles = [];
+  for (let gy = 0; gy < rows; gy++) {
+    for (let gx = 0; gx < cols; gx++) {
+      const lx = gx * step, ly = gy * step;
+      const sx = Math.min(snap.width - 1, Math.round((lx + step / 2) * dpr));
+      const sy = Math.min(snap.height - 1, Math.round((ly + step / 2) * dpr));
+      const idx = (sy * snap.width + sx) * 4;
+      const a = pxData[idx + 3];
+      if (a < 22) continue;
+      let r = pxData[idx], g = pxData[idx + 1], b = pxData[idx + 2];
+      const diagNorm = (gx / Math.max(1, cols - 1)) * 0.62 + (1 - gy / Math.max(1, rows - 1)) * 0.38;
+      // Add luminous Thanos gold/violet/cyan dust flecks along the edge wave
+      const tintPick = Math.random();
+      if (tintPick < 0.14) { r = 251; g = 191; b = 36; }
+      else if (tintPick < 0.25) { r = 192; g = 132; b = 252; }
+      else if (tintPick < 0.33) { r = 56; g = 189; b = 248; }
+
+      const ox = rect.left + lx + step / 2;
+      const oy = rect.top + ly + step / 2;
+      const angle = (Math.random() - 0.35) * 1.9 - 0.55; // upward-right wind sweep
+      const dist = 120 + Math.random() * 340;
+      const tx = ox + Math.cos(angle) * dist + (Math.random() - 0.5) * 120;
+      const ty = oy + Math.sin(angle) * dist - 40 - Math.random() * 140;
+      particles.push({
+        ox, oy, tx, ty,
+        size: 3.2 + Math.random() * 5.8,
+        rot: (Math.random() - 0.5) * 5.5,
+        delay: (mode === 'out' ? diagNorm : (1 - diagNorm)) * 0.42 + Math.random() * 0.14,
+        color: `${r},${g},${b}`,
+        alpha: Math.min(1, (a / 255) * 1.15),
+        shape: Math.random() < 0.55 ? 1 : 0, // mix of diamond shards & glowing dust specks
+      });
+    }
+  }
+  return particles;
+}
+
+function drawParticle(p, x, y, size, angle, alpha) {
+  if (alpha <= 0.01) return;
+  snapCtx.save();
+  snapCtx.translate(x, y);
+  snapCtx.rotate(angle);
+  snapCtx.fillStyle = `rgba(${p.color},${alpha.toFixed(3)})`;
+  if (p.shape === 1) {
+    snapCtx.beginPath();
+    snapCtx.moveTo(0, -size * 0.72);
+    snapCtx.lineTo(size * 0.58, 0);
+    snapCtx.lineTo(0, size * 0.72);
+    snapCtx.lineTo(-size * 0.58, 0);
+    snapCtx.closePath();
+    snapCtx.fill();
+  } else {
+    snapCtx.fillRect(-size / 2, -size / 2, size, size);
+  }
+  snapCtx.restore();
+}
+
+function runParticlePhase(particles, durationMs, mode) {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    const frame = (now) => {
+      const rawT = Math.min(1, (now - start) / durationMs);
+      snapCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      // Light-leak flash peaks around disintegration wave
+      const flash = Math.sin(rawT * Math.PI) * 0.65;
+      rootStyle.setProperty('--snap-flash', flash.toFixed(3));
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        const local = Math.max(0, Math.min(1, (rawT - p.delay) / (1 - 0.56)));
+        if (mode === 'out') {
+          const ease = local * local * (3 - 2 * local);
+          const x = p.ox + (p.tx - p.ox) * ease;
+          const y = p.oy + (p.ty - p.oy) * ease + Math.sin(local * Math.PI) * -18;
+          const alpha = p.alpha * (1 - Math.pow(local, 1.35));
+          const sz = p.size * (1 - local * 0.45);
+          drawParticle(p, x, y, sz, p.rot * ease, alpha);
+        } else {
+          const inv = 1 - local;
+          const ease = 1 - Math.pow(inv, 2.6);
+          const x = p.tx + (p.ox - p.tx) * ease;
+          const y = p.ty + (p.oy - p.ty) * ease + Math.sin(local * Math.PI) * -14;
+          const alpha = p.alpha * Math.min(1, local * 1.45);
+          const sz = p.size * (0.55 + local * 0.45);
+          drawParticle(p, x, y, sz, p.rot * (1 - ease), alpha);
+        }
+      }
+      if (rawT < 1) requestAnimationFrame(frame);
+      else resolve();
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
+async function switchLanguageWithSnap(targetLang) {
+  if (isSnapping || targetLang === currentLang) return;
+  isSnapping = true;
+  langEnBtn.disabled = true;
+  langHiBtn.disabled = true;
+
+  const rect = shellEl.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  snapCanvas.width = Math.round(window.innerWidth * dpr);
+  snapCanvas.height = Math.round(window.innerHeight * dpr);
+  snapCanvas.style.display = 'block';
+  snapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const fromSnap = renderCardSnapshot(rect, dpr, currentLang);
+  const toSnap = renderCardSnapshot(rect, dpr, targetLang);
+  const outParticles = buildParticlesFromCanvas(fromSnap, rect, dpr, 'out');
+  const inParticles = buildParticlesFromCanvas(toSnap, rect, dpr, 'in');
+
+  diag(`Thanos snap transition: ${currentLang} -> ${targetLang} (${outParticles.length} fragments)`);
+  shellEl.classList.add('snapping-out');
+  await runParticlePhase(outParticles, 760, 'out');
+
+  // Swap actual live DOM language instantaneously while dissolved into cosmic dust
+  applyLanguageText(targetLang);
+
+  // Rebuild card in target language from swirling particles
+  await runParticlePhase(inParticles, 820, 'in');
+  shellEl.classList.remove('snapping-out');
+  snapCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  snapCanvas.style.display = 'none';
+  rootStyle.setProperty('--snap-flash', '0');
+
+  langEnBtn.disabled = false;
+  langHiBtn.disabled = false;
+  isSnapping = false;
+
+  // If a call is already active, tell the live AI immediately to switch language!
+  if (callActive && dc && dc.readyState === 'open') {
+    sendDcJson({
+      event_type: 'input',
+      content: [{ type: 'text', text: I18N[currentLang].switchPrompt }],
+      mode: 'immediate',
+    });
+  }
+}
+
+langEnBtn.onclick = () => switchLanguageWithSnap('en');
+langHiBtn.onclick = () => switchLanguageWithSnap('hi');
+
+/* ==================== UI Helpers ==================== */
 function setStatus(text, kind = '') {
   statusEl.textContent = text;
   statusPill.className = 'status-pill' + (kind ? ' ' + kind : '');
 }
-
 function setSaveBanner(kind, text, showRetry = false) {
   saveBar.className = 'save-bar show ' + kind;
   saveText.textContent = text;
@@ -1233,18 +1399,15 @@ function setSaveBanner(kind, text, showRetry = false) {
   if (kind === 'saving') stageEl.classList.add('state-saving');
   if (kind === 'saved') stageEl.classList.add('state-saved');
 }
-
 function hideSaveBanner() {
   saveBar.className = 'save-bar';
   retryBtn.style.display = 'none';
   stageEl.classList.remove('state-saving', 'state-saved');
 }
-
 function clearEmpty() {
   const empty = logEl.querySelector('.empty');
   if (empty) empty.remove();
 }
-
 function escapeHtml(text) {
   return String(text || '').replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
 }
@@ -1256,12 +1419,12 @@ function upsertTranscriptBubble(tid, source, text, isDraft) {
     const el = document.createElement('div');
     el.className = 'bubble ' + (source === 'user' ? 'user' : 'bot') + (isDraft ? ' live-draft' : '');
     logEl.appendChild(el);
-    rec = { source, finalText: '', interimText: '', el, committed: false };
+    rec = { source, finalText: '', interimText: '', el };
     transcriptsById.set(tid, rec);
   }
   rec.source = source;
   rec.el.className = 'bubble ' + (source === 'user' ? 'user' : 'bot') + (isDraft ? ' live-draft' : '');
-  const who = source === 'user' ? 'You' : 'Solvr Tech AI';
+  const who = source === 'user' ? t('whoUser') : t('whoBot');
   rec.el.innerHTML = `<span class="who">${who}</span>${escapeHtml(text)}`;
   logEl.scrollTop = logEl.scrollHeight;
   return rec;
@@ -1271,7 +1434,7 @@ function rebuildTranscriptLines() {
   const lines = [];
   for (const rec of transcriptsById.values()) {
     const full = (rec.finalText + (rec.interimText ? ' ' + rec.interimText : '')).trim();
-    if (full) lines.push((rec.source === 'user' ? 'Caller: ' : 'Solvr Tech AI: ') + full);
+    if (full && full !== '…') lines.push((rec.source === 'user' ? 'Caller: ' : 'Solvr Tech AI: ') + full);
   }
   transcriptLines = lines;
   return lines;
@@ -1285,12 +1448,9 @@ function startTimer() {
     timerEl.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   }, 500);
 }
+function stopTimer() { clearInterval(timerId); timerId = null; }
 
-function stopTimer() {
-  clearInterval(timerId);
-  timerId = null;
-}
-
+/* ==================== Audio Meter & Voice Light Leaks ==================== */
 function setupAudioMeter(stream, target) {
   try {
     if (!audioCtx) {
@@ -1303,30 +1463,19 @@ function setupAudioMeter(stream, target) {
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.72;
-    src.connect(analyser); // Read-only: never connect to destination (no echo/feedback).
-    if (target === 'user') {
-      userAnalyser = analyser;
-      userData = new Uint8Array(analyser.frequencyBinCount);
-    } else {
-      aiAnalyser = analyser;
-      aiData = new Uint8Array(analyser.frequencyBinCount);
-    }
+    src.connect(analyser); // Read-only: zero echo/feedback.
+    if (target === 'user') { userAnalyser = analyser; userData = new Uint8Array(analyser.frequencyBinCount); }
+    else { aiAnalyser = analyser; aiData = new Uint8Array(analyser.frequencyBinCount); }
     if (!rafId) animateVoiceLeaks();
-  } catch (err) {
-    diag('Audio meter skipped: ' + err.message);
-  }
+  } catch (err) { diag('Audio meter skipped: ' + err.message); }
 }
 
 function readRms(analyser, buf) {
   if (!analyser || !buf) return 0;
   analyser.getByteTimeDomainData(buf);
   let sum = 0;
-  for (let i = 0; i < buf.length; i++) {
-    const v = (buf[i] - 128) / 128;
-    sum += v * v;
-  }
-  const rms = Math.sqrt(sum / buf.length);
-  return Math.min(1, Math.max(0, (rms - 0.012) * 5.2));
+  for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+  return Math.min(1, Math.max(0, (Math.sqrt(sum / buf.length) - 0.012) * 5.2));
 }
 
 function animateVoiceLeaks() {
@@ -1341,18 +1490,17 @@ function animateVoiceLeaks() {
   rootStyle.setProperty('--ai-energy', smoothAi.toFixed(3));
   rootStyle.setProperty('--voice-energy', energy.toFixed(3));
 
-  const t = performance.now() * 0.005;
+  const now = performance.now() * 0.005;
   bars.forEach((b, i) => {
     const centerBias = 1 - Math.abs(i - 2) * 0.22;
-    const wave = 0.55 + 0.45 * Math.sin(t + i * 1.15);
-    const h = 10 + energy * 42 * centerBias * wave;
-    b.style.height = h.toFixed(1) + 'px';
+    const wave = 0.55 + 0.45 * Math.sin(now + i * 1.15);
+    b.style.height = (10 + energy * 42 * centerBias * wave).toFixed(1) + 'px';
   });
 
   if (callActive && !saveBar.classList.contains('saving')) {
-    if (smoothAi > 0.14) stageLabel.innerHTML = '<strong>Solvr Tech AI</strong> is speaking…';
-    else if (smoothUser > 0.14) stageLabel.innerHTML = '<strong>Listening</strong> to you…';
-    else if (!muted) stageLabel.innerHTML = 'Connected • <strong>Speak naturally</strong>';
+    if (smoothAi > 0.14) stageLabel.innerHTML = t('stageAi');
+    else if (smoothUser > 0.14) stageLabel.innerHTML = t('stageUser');
+    else if (!muted) stageLabel.innerHTML = t('stageConn');
   }
 }
 
@@ -1367,23 +1515,21 @@ function stopAudioMeters() {
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
 }
 
+/* ==================== Fast Save Pipeline ==================== */
 function normalizeArgs(raw) {
   if (!raw) return {};
   if (typeof raw === 'string') {
-    try { const parsed = JSON.parse(raw); return (parsed && typeof parsed === 'object') ? parsed : { executive_summary: raw }; }
+    try { const p = JSON.parse(raw); return (p && typeof p === 'object') ? p : { executive_summary: raw }; }
     catch { return { project_type: 'Browser AI Call', executive_summary: raw }; }
   }
   return (typeof raw === 'object') ? raw : {};
 }
 
-async function fetchWithTimeout(url, opts, timeoutMs = 15000) {
+async function fetchWithTimeout(url, opts, timeoutMs = 12000) {
   const ctrl = new AbortController();
   const id = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...opts, signal: ctrl.signal });
-  } finally {
-    clearTimeout(id);
-  }
+  try { return await fetch(url, { ...opts, signal: ctrl.signal }); }
+  finally { clearTimeout(id); }
 }
 
 async function saveLeadToServer(rawArgs, opts = {}) {
@@ -1391,14 +1537,14 @@ async function saveLeadToServer(rawArgs, opts = {}) {
   lastLeadArgs = args;
   const lines = rebuildTranscriptLines();
   const payload = {
-    caller_phone: 'browser-webrtc',
+    caller_phone: args.contact_phone || 'browser-webrtc',
     channel: 'Browser WebRTC',
     lead_args: args,
     transcript: lines.join('\n'),
   };
 
-  setStatus('Saving to Sheet…', 'saving');
-  setSaveBanner('saving', 'Saving call details to Google Sheet (Calls tab)…', false);
+  setStatus(t('saving'), 'saving');
+  setSaveBanner('saving', t('savingBanner'), false);
   diag(`POST /call/lead (${lines.length} transcript lines)`);
 
   let lastErr = null;
@@ -1409,95 +1555,105 @@ async function saveLeadToServer(rawArgs, opts = {}) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         keepalive: Boolean(opts.keepalive),
-      }, 15000);
+      }, 12000);
       const text = await resp.text();
       let data = {};
       try { data = JSON.parse(text); } catch { data = { raw: text }; }
-      diag(`/call/lead attempt ${attempt}: HTTP ${resp.status} ${text.slice(0, 180)}`);
-
+      diag(`/call/lead #${attempt}: HTTP ${resp.status} ${text.slice(0, 180)}`);
       if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
       if (data.sheet_sent) {
         leadSavedToSheet = true;
-        const label = data.row ? `${data.sheet || 'Calls'} row ${data.row}` : (data.sheet || 'Calls');
-        setStatus('Lead saved', 'saved');
-        setSaveBanner('saved', `Saved to ${label} (${data.lead_id || 'OK'}) ✓`, false);
+        const where = data.row ? `${data.sheet || 'Calls'} row ${data.row}` : (data.sheet || 'Calls');
+        const msg = currentLang === 'hi'
+          ? `${where} में सेव हो गया (${data.lead_id || 'OK'}) ✓`
+          : `Saved to ${where} (${data.lead_id || 'OK'}) ✓`;
+        setStatus(t('saved'), 'saved');
+        setSaveBanner('saved', msg, false);
         return { ok: true, data };
       }
       throw new Error(data.sheet_reason || 'Google Sheet did not confirm save');
     } catch (err) {
-      lastErr = err.name === 'AbortError' ? new Error('Save timed out after 15s') : err;
-      diag(`/call/lead attempt ${attempt} failed: ${lastErr.message}`);
-      if (attempt < 2) await new Promise(r => setTimeout(r, 900));
+      lastErr = err.name === 'AbortError' ? new Error('Save timed out (12s)') : err;
+      diag(`/call/lead #${attempt} err: ${lastErr.message}`);
+      if (attempt < 2) await new Promise(r => setTimeout(r, 600));
     }
   }
-  setStatus('Save failed', 'error');
-  setSaveBanner('error', `Couldn't confirm Sheet save: ${lastErr.message}`, true);
+  setStatus(t('saveFail'), 'error');
+  setSaveBanner('error', (currentLang === 'hi' ? 'सेव नहीं हुआ: ' : "Couldn't save: ") + lastErr.message, true);
   return { ok: false, error: lastErr.message };
 }
 
 function sendDcJson(obj) {
   if (!dc || dc.readyState !== 'open') {
-    diag('DataChannel not open for send: ' + (dc ? dc.readyState : 'null'));
+    diag('DataChannel not open: ' + (dc ? dc.readyState : 'null'));
     return false;
   }
-  try {
-    dc.send(JSON.stringify(obj));
-    return true;
-  } catch (err) {
-    diag('dc.send error: ' + err.message);
-    return false;
-  }
+  try { dc.send(JSON.stringify(obj)); return true; }
+  catch (err) { diag('dc.send err: ' + err.message); return false; }
+}
+
+function maybeSendGreeting() {
+  if (greetingSent || !dc || dc.readyState !== 'open' || !pc || !pc.remoteDescription) return;
+  greetingSent = true;
+  diag(`Sending initial ${currentLang} greeting trigger`);
+  sendDcJson({
+    event_type: 'input',
+    content: [{ type: 'text', text: I18N[currentLang].greetPrompt }],
+    mode: 'immediate',
+  });
+}
+
+/* ==================== Live DataChannel Event Handler (String + Binary Safe) ==================== */
+async function decodeEventData(rawData) {
+  if (typeof rawData === 'string') return rawData;
+  if (rawData instanceof ArrayBuffer) return textDecoder.decode(rawData);
+  if (rawData instanceof Blob) return await rawData.text();
+  return String(rawData || '');
 }
 
 async function handleDataEvent(rawData) {
+  const txt = await decodeEventData(rawData);
   let msg;
-  try { msg = JSON.parse(rawData); } catch { return; }
-  const et = msg.event_type || '';
+  try { msg = JSON.parse(txt); } catch { diag('Non-JSON DC frame: ' + txt.slice(0, 80)); return; }
+  const et = msg.event_type || msg.type || '';
+  if (et && !seenEvents.has(et) && seenEvents.size < 16) {
+    seenEvents.add(et);
+    diag(`ev: ${et} keys=${Object.keys(msg).join(',')}`);
+  }
 
   if (et === 'output.transcript.start') {
     const tid = msg.transcript_id || ('t_' + Date.now());
-    const source = msg.source === 'user' ? 'user' : 'model';
-    transcriptsById.set(tid, {
-      source, finalText: '', interimText: '',
-      el: upsertTranscriptBubble(tid, source, '…', true).el,
-    });
+    const srcRaw = String(msg.source || msg.speaker || msg.role || '').toLowerCase();
+    const source = srcRaw === 'user' || srcRaw === 'caller' ? 'user' : 'model';
+    transcriptsById.set(tid, { source, finalText: '', interimText: '', el: upsertTranscriptBubble(tid, source, '…', true).el });
   } else if (et === 'output.transcript.delta') {
     const tid = msg.transcript_id || 'default';
     let rec = transcriptsById.get(tid);
-    const source = msg.source ? (msg.source === 'user' ? 'user' : 'model') : (rec ? rec.source : 'model');
+    const srcRaw = String(msg.source || msg.speaker || msg.role || '').toLowerCase();
+    const source = srcRaw ? (srcRaw === 'user' || srcRaw === 'caller' ? 'user' : 'model') : (rec ? rec.source : 'model');
     if (!rec) rec = upsertTranscriptBubble(tid, source, '', true);
-    const chunk = msg.text || '';
-    if (msg.transcription_type === 'interim') {
-      rec.interimText = chunk;
-    } else {
-      rec.finalText += chunk;
-      rec.interimText = '';
-    }
+    const chunk = msg.text || msg.transcript || '';
+    if (msg.transcription_type === 'interim') rec.interimText = chunk;
+    else { rec.finalText += chunk; rec.interimText = ''; }
     const display = (rec.finalText + (rec.interimText ? ' ' + rec.interimText : '')).trim();
     if (display) upsertTranscriptBubble(tid, rec.source, display, Boolean(rec.interimText));
   } else if (et === 'output.transcript.stop') {
     const tid = msg.transcript_id || 'default';
     const rec = transcriptsById.get(tid);
     if (rec) {
-      const display = (rec.finalText || rec.interimText || '').trim();
+      const display = (rec.finalText || rec.interimText || msg.text || '').trim();
       rec.interimText = '';
-      if (display) {
-        rec.finalText = display;
-        upsertTranscriptBubble(tid, rec.source, display, false);
-      } else {
-        rec.el.remove();
-        transcriptsById.delete(tid);
-      }
+      if (display) { rec.finalText = display; upsertTranscriptBubble(tid, rec.source, display, false); }
+      else { rec.el.remove(); transcriptsById.delete(tid); }
       rebuildTranscriptLines();
     }
   } else if (et === 'function_call') {
-    diag(`function_call: ${msg.name} call_id=${msg.call_id || msg.id || 'missing'}`);
+    const callId = msg.call_id || msg.id;
+    diag(`function_call: ${msg.name} id=${callId || 'none'}`);
     if (msg.name === 'submit_call_lead') {
-      const callId = msg.call_id || msg.id;
       saveInFlight = saveLeadToServer(msg.arguments);
       const outcome = await saveInFlight;
       saveInFlight = null;
-      // Always respond to Gemini so the session never hangs on requires_action.
       const sent = sendDcJson({
         event_type: 'function_result',
         call_id: callId,
@@ -1506,50 +1662,55 @@ async function handleDataEvent(rawData) {
         result: JSON.stringify(outcome.ok ? outcome.data : { ok: false, error: outcome.error }),
       });
       diag(`function_result sent=${sent} ok=${outcome.ok}`);
-      if (outcome.ok && callActive) {
-        stageLabel.innerHTML = 'Saved! <strong>Say anything else or End Call</strong>';
-      }
+      if (outcome.ok && callActive) stageLabel.innerHTML = t('stageSaved');
     }
   } else if (et === 'interaction.status_update') {
-    diag(`status_update: ${msg.status}`);
+    diag(`status: ${msg.status}`);
     if (msg.status === 'idle' && callActive && !saveInFlight && !leadSavedToSheet) {
-      setStatus('Live — speak now', 'live');
+      setStatus(t('live'), 'live');
     }
   } else if (et === 'error') {
-    diag(`server error: ${JSON.stringify(msg)}`);
+    diag(`error: ${JSON.stringify(msg)}`);
     setStatus('Live API error', 'error');
   }
 }
 
 function wireDataChannel(channel) {
   dc = channel;
-  dc.onopen = () => diag('DataChannel open');
+  dc.binaryType = 'arraybuffer';
+  dc.onopen = () => { diag('DataChannel open'); maybeSendGreeting(); };
   dc.onclose = () => diag('DataChannel closed');
   dc.onerror = (e) => diag('DataChannel error: ' + (e.message || 'unknown'));
-  dc.onmessage = (ev) => { handleDataEvent(ev.data).catch(err => diag('Event error: ' + err.message)); };
+  dc.onmessage = (ev) => { handleDataEvent(ev.data).catch(err => diag('Event err: ' + err.message)); };
 }
 
 async function startCall() {
   startBtn.disabled = true;
   hideSaveBanner();
   diagEl.textContent = '';
-  logEl.innerHTML = '<div class="empty">Connecting to Solvr Tech AI…</div>';
+  seenEvents.clear();
+  logEl.innerHTML = `<div class="empty">${escapeHtml(t('txConnecting'))}</div>`;
   transcriptsById.clear();
   transcriptLines = [];
   leadSavedToSheet = false;
   saveInFlight = null;
   lastLeadArgs = null;
+  greetingSent = false;
   timerEl.textContent = '00:00';
-  setStatus('Starting…', 'saving');
-  stageLabel.innerHTML = 'Requesting microphone & live session…';
+  setStatus(t('starting'), 'saving');
+  stageLabel.innerHTML = t('stageReq');
 
   try {
-    const sResp = await fetchWithTimeout('/call/session', { method: 'POST' }, 15000);
+    const sResp = await fetchWithTimeout('/call/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: currentLang }),
+    }, 15000);
     if (!sResp.ok) throw new Error('Session failed: ' + (await sResp.text()));
     const sess = await sResp.json();
     interactionId = sess.interaction_id;
     authToken = sess.auth_token;
-    diag(`Session created: ${interactionId} (${sess.model} / ${sess.voice})`);
+    diag(`Session ok: ${sess.model} voice=${sess.voice} lang=${sess.language}`);
 
     localStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -1557,19 +1718,19 @@ async function startCall() {
     setupAudioMeter(localStream, 'user');
 
     pc = new RTCPeerConnection();
-    pc.ondatachannel = (e) => { diag('Remote DataChannel received'); wireDataChannel(e.channel); };
+    pc.ondatachannel = (e) => { diag('Remote DC received'); wireDataChannel(e.channel); };
     pc.onconnectionstatechange = () => {
-      diag('WebRTC state: ' + pc.connectionState);
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        if (callActive) setStatus('Connection lost', 'error');
+      diag('WebRTC: ' + pc.connectionState);
+      if ((pc.connectionState === 'failed' || pc.connectionState === 'disconnected') && callActive) {
+        setStatus(t('connLost'), 'error');
       }
     };
-    localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+    localStream.getTracks().forEach(tr => pc.addTrack(tr, localStream));
     pc.ontrack = (e) => {
       remoteStream = e.streams[0];
       remoteAudio.srcObject = remoteStream;
       setupAudioMeter(remoteStream, 'ai');
-      diag('Remote AI audio track attached');
+      diag('Remote AI audio attached');
     };
     wireDataChannel(pc.createDataChannel('events'));
 
@@ -1579,11 +1740,8 @@ async function startCall() {
       `https://generativelanguage.googleapis.com/v1beta/interactions/${interactionId}:webrtc`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': authToken
-        },
-        body: JSON.stringify({ offer_sdp: offer.sdp })
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': authToken },
+        body: JSON.stringify({ offer_sdp: offer.sdp }),
       },
       15000
     );
@@ -1593,13 +1751,14 @@ async function startCall() {
 
     callActive = true;
     startTimer();
-    setStatus('Live — speak now', 'live');
-    stageLabel.innerHTML = 'Connected • <strong>Speak naturally</strong>';
+    setStatus(t('live'), 'live');
+    stageLabel.innerHTML = t('stageConn');
     muteBtn.disabled = false;
     endBtn.disabled = false;
+    maybeSendGreeting();
     diag('WebRTC connected');
   } catch (err) {
-    diag('Start error: ' + err.message);
+    diag('Start err: ' + err.message);
     setStatus('Error', 'error');
     setSaveBanner('error', err.message, false);
     endCall(false);
@@ -1609,10 +1768,10 @@ async function startCall() {
 function toggleMute() {
   if (!localStream) return;
   muted = !muted;
-  localStream.getAudioTracks().forEach(t => { t.enabled = !muted; });
-  muteBtn.textContent = muted ? 'Unmute' : 'Mute';
+  localStream.getAudioTracks().forEach(tr => { tr.enabled = !muted; });
+  muteBtn.textContent = muted ? t('unmuteBtn') : t('muteBtn');
   muteBtn.classList.toggle('muted', muted);
-  stageLabel.innerHTML = muted ? '<strong>Microphone muted</strong>' : 'Connected • <strong>Speak naturally</strong>';
+  stageLabel.innerHTML = muted ? t('stageMuted') : t('stageConn');
 }
 
 async function endCall(resetStatus = true) {
@@ -1623,32 +1782,31 @@ async function endCall(resetStatus = true) {
 
   const lines = rebuildTranscriptLines();
   if (wasActive && lines.length > 0 && !leadSavedToSheet && !saveInFlight) {
-    diag('Fallback save triggered on End Call');
+    diag('Fallback save on End Call');
     saveLeadToServer(lastLeadArgs || {
       project_type: 'Browser AI Call (Ended)',
       executive_summary: 'Call ended before final confirmation. Review full call transcript.',
     }, { keepalive: true });
   } else if (saveInFlight) {
-    diag('Waiting for in-flight save to finish...');
+    diag('Awaiting in-flight save...');
     await saveInFlight.catch(() => {});
   }
 
   if (pc) { pc.close(); pc = null; }
-  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
-  remoteStream = null;
-  dc = null;
+  if (localStream) { localStream.getTracks().forEach(tr => tr.stop()); localStream = null; }
+  remoteStream = null; dc = null;
   stopAudioMeters();
 
   startBtn.disabled = false;
   muteBtn.disabled = true;
   endBtn.disabled = true;
   muted = false;
-  muteBtn.textContent = 'Mute';
+  muteBtn.textContent = t('muteBtn');
   muteBtn.classList.remove('muted');
   if (resetStatus && !leadSavedToSheet && !saveBar.classList.contains('error') && !saveBar.classList.contains('saving')) {
-    setStatus('Call ended', '');
+    setStatus(t('ended'), '');
   }
-  stageLabel.innerHTML = 'Tap <strong>Start Call</strong> to start a new call';
+  stageLabel.innerHTML = t('stageEnd');
 }
 
 retryBtn.onclick = () => {
