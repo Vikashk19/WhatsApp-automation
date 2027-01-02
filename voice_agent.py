@@ -9,6 +9,7 @@ Supports two modes:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import asyncio
 import base64
 import contextlib
@@ -170,15 +171,49 @@ def create_browser_call_session() -> dict[str, str]:
     }
 
 
+def _send_call_to_dedicated_sheet(payload: dict[str, Any]) -> dict[str, Any]:
+    """Send AI voice call details to the separate 'Solvr Tech - AI Voice Call Leads' sheet."""
+    webhook_url = os.getenv("CALLS_SHEETS_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        return {"sheet_sent": False, "reason": "calls_sheet_url_not_configured"}
+
+    secret = os.getenv("CALLS_SHEETS_SECRET", "").strip()
+    body = dict(payload)
+    if secret:
+        body["secret"] = secret
+
+    try:
+        with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+            resp = client.post(webhook_url, json=body)
+        if resp.status_code >= 400:
+            logger.error("Calls Sheet webhook failed (%s): %s", resp.status_code, resp.text)
+            return {"sheet_sent": False, "reason": f"http_{resp.status_code}"}
+        try:
+            data = resp.json()
+            if isinstance(data, dict) and data.get("ok") is False:
+                return {"sheet_sent": False, "reason": str(data.get("error", "script_error"))}
+        except ValueError:
+            pass
+        logger.info("Appended call %s to dedicated AI Voice Call Leads sheet.", payload.get("call_id"))
+        return {"sheet_sent": True}
+    except Exception as exc:
+        logger.exception("Failed to send call lead to dedicated Calls Sheet")
+        return {"sheet_sent": False, "reason": str(exc)}
+
+
 def save_call_lead(
     store: Store,
     caller_phone: str,
     lead_args: dict[str, Any],
     transcript: str = "",
     leads_dir: str = "leads",
+    channel: str = "Browser WebRTC",
 ) -> dict[str, Any]:
-    """Persist an AI phone/browser call lead into SQLite and Solvr Tech Google Sheet."""
+    """Persist an AI phone/browser call lead into SQLite and the dedicated AI Call Leads Sheet."""
     wa_id = f"CALL-{caller_phone or 'browser'}"
+    features_list = list(lead_args.get("required_features") or [])
+    if isinstance(features_list, str):
+        features_list = [f.strip() for f in features_list.split(",") if f.strip()]
     summary_dict = {
         "client_name": str(lead_args.get("client_name") or ""),
         "business_name": str(lead_args.get("business_name") or ""),
@@ -187,7 +222,7 @@ def save_call_lead(
         "contact_email": str(lead_args.get("contact_email") or lead_args.get("contact_phone") or caller_phone),
         "website_goal": str(lead_args.get("project_type") or "Website / App Inquiry (AI Call)"),
         "pages_needed": [],
-        "required_features": list(lead_args.get("required_features") or []),
+        "required_features": features_list,
         "existing_assets": "",
         "design_preferences": "",
         "budget_range": "",
@@ -201,24 +236,55 @@ def save_call_lead(
         summary=summary_dict,
         transcript=transcript,
     )
-    notify_result = notify_team_of_lead(
-        wa_id=wa_id,
-        profile_name=summary_dict["client_name"] or "AI Call Lead",
-        lead=summary_dict,
-        transcript=transcript,
-        lead_id=f"CALL-{lead_id}",  # type: ignore[arg-type]
-        leads_dir=leads_dir,
-        client_note=summary_dict["additional_notes"] or "Captured via Gemini Live AI Call",
-    )
+    call_id = f"CALL-{lead_id}"
+
+    # 1. Try dedicated AI Voice Call Leads Sheet first (CALLS_SHEETS_WEBHOOK_URL).
+    calls_payload = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "call_id": call_id,
+        "channel": channel,
+        "caller_phone": str(lead_args.get("contact_phone") or caller_phone or ""),
+        "client_name": summary_dict["client_name"],
+        "business_name": summary_dict["business_name"],
+        "business_type": summary_dict["business_type"],
+        "location": summary_dict["location"],
+        "contact_email": summary_dict["contact_email"],
+        "project_type": summary_dict["website_goal"],
+        "required_features": ", ".join(features_list),
+        "timeline": summary_dict["timeline"],
+        "executive_summary": summary_dict["executive_summary"],
+        "additional_notes": summary_dict["additional_notes"],
+        "call_transcript": transcript,
+    }
+    dedicated_res = _send_call_to_dedicated_sheet(calls_payload)
+
+    # 2. If dedicated sheet isn't configured yet, safely fall back to main sheet + local archive.
+    if dedicated_res.get("sheet_sent"):
+        sheet_sent = True
+        email_sent = False
+    else:
+        notify_result = notify_team_of_lead(
+            wa_id=wa_id,
+            profile_name=summary_dict["client_name"] or "AI Call Lead",
+            lead=summary_dict,
+            transcript=transcript,
+            lead_id=call_id,  # type: ignore[arg-type]
+            leads_dir=leads_dir,
+            client_note=summary_dict["additional_notes"] or f"Captured via {channel} AI Call",
+        )
+        sheet_sent = bool(notify_result.get("sheet_sent"))
+        email_sent = bool(notify_result.get("email_sent"))
+
     store.update_lead_delivery(
         lead_id=lead_id,
-        sheet_sent=bool(notify_result.get("sheet_sent")),
-        email_sent=bool(notify_result.get("email_sent")),
+        sheet_sent=sheet_sent,
+        email_sent=email_sent,
     )
     return {
         "status": "saved",
-        "lead_id": f"CALL-{lead_id}",
-        "sheet_sent": bool(notify_result.get("sheet_sent")),
+        "lead_id": call_id,
+        "dedicated_sheet_sent": bool(dedicated_res.get("sheet_sent")),
+        "sheet_sent": sheet_sent,
     }
 
 
@@ -327,6 +393,7 @@ async def run_twilio_media_bridge(
                                     lead_args=dict(fc.args or {}),
                                     transcript="\n".join(transcript_lines),
                                     leads_dir=leads_dir,
+                                    channel="Phone Call (Twilio)",
                                 )
                                 lead_saved = True
                             else:
@@ -388,6 +455,7 @@ async def run_twilio_media_bridge(
                     },
                     transcript="\n".join(transcript_lines),
                     leads_dir=leads_dir,
+                    channel="Phone Call (Twilio)",
                 )
 
 
@@ -495,7 +563,7 @@ const endBtn = document.getElementById('endBtn');
 const remoteAudio = document.getElementById('remoteAudio');
 
 let pc = null, dc = null, localStream = null, interactionId = null, authToken = null;
-let transcriptLines = [], muted = false;
+let transcriptLines = [], muted = false, leadSubmitted = false;
 
 function addLine(role, text) {
   if (!text) return;
@@ -513,6 +581,7 @@ async function startCall() {
   statusEl.textContent = 'Starting session...';
   logEl.innerHTML = '';
   transcriptLines = [];
+  leadSubmitted = false;
   try {
     const sResp = await fetch('/call/session', { method: 'POST' });
     if (!sResp.ok) throw new Error('Session failed: ' + (await sResp.text()));
@@ -552,6 +621,7 @@ async function startCall() {
             })
           });
           const resJson = await lResp.json();
+          if (lResp.ok) leadSubmitted = true;
           dc.send(JSON.stringify({
             event_type: 'function_result',
             call_id: msg.call_id,
@@ -600,6 +670,21 @@ function toggleMute() {
 
 function endCall(resetStatus = true) {
   try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ event_type: 'interaction.complete' })); } catch {}
+  if (transcriptLines.length > 0 && !leadSubmitted) {
+    leadSubmitted = true;
+    fetch('/call/lead', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        caller_phone: 'browser-webrtc',
+        lead_args: {
+          project_type: 'Browser AI Call (Ended)',
+          executive_summary: 'Call ended before final confirmation. Review full call transcript.'
+        },
+        transcript: transcriptLines.join('\\n')
+      })
+    }).catch(() => {});
+  }
   if (pc) { pc.close(); pc = null; }
   if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
   dc = null;
