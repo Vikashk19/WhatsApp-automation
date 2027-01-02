@@ -71,6 +71,37 @@ class Store:
                     email_sent INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS suppressions (
+                    phone TEXT PRIMARY KEY,
+                    reason TEXT NOT NULL DEFAULT 'user_stop',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaigns (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    template_name TEXT NOT NULL,
+                    language_code TEXT NOT NULL,
+                    total_contacts INTEGER NOT NULL DEFAULT 0,
+                    sent_count INTEGER NOT NULL DEFAULT 0,
+                    failed_count INTEGER NOT NULL DEFAULT 0,
+                    skipped_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS campaign_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    campaign_id TEXT NOT NULL,
+                    phone TEXT NOT NULL,
+                    name TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    meta_message_id TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Migrate older leads table if created before Google Sheets support.
@@ -259,3 +290,143 @@ class Store:
                 item["email_sent"] = bool(item["email_sent"])
                 out.append(item)
             return out
+
+    # --- Marketing suppressions (STOP / opt-out) & campaign tracking ---
+
+    @staticmethod
+    def _norm_phone(phone: str) -> str:
+        return "".join(ch for ch in str(phone or "") if ch.isdigit())
+
+    def add_suppression(self, phone: str, reason: str = "user_stop") -> None:
+        digits = self._norm_phone(phone)
+        if not digits:
+            return
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO suppressions (phone, reason, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(phone) DO UPDATE SET
+                    reason = excluded.reason,
+                    created_at = excluded.created_at
+                """,
+                (digits, reason, _utc_now()),
+            )
+
+    def remove_suppression(self, phone: str) -> None:
+        digits = self._norm_phone(phone)
+        with self._connect() as conn:
+            conn.execute("DELETE FROM suppressions WHERE phone = ?", (digits,))
+
+    def is_suppressed(self, phone: str) -> bool:
+        digits = self._norm_phone(phone)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM suppressions WHERE phone = ?", (digits,)
+            ).fetchone()
+            return row is not None
+
+    def list_suppressions(self, limit: int = 500) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM suppressions ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_campaign(
+        self,
+        campaign_id: str,
+        name: str,
+        template_name: str,
+        language_code: str,
+        total_contacts: int,
+        status: str = "running",
+    ) -> None:
+        now = _utc_now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO campaigns (
+                    id, name, template_name, language_code,
+                    total_contacts, sent_count, failed_count, skipped_count,
+                    status, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)
+                """,
+                (campaign_id, name, template_name, language_code, total_contacts, status, now, now),
+            )
+
+    def log_campaign_message(
+        self,
+        campaign_id: str,
+        phone: str,
+        name: str,
+        status: str,
+        meta_message_id: str = "",
+        error: str = "",
+    ) -> None:
+        digits = self._norm_phone(phone)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO campaign_messages (
+                    campaign_id, phone, name, status, meta_message_id, error, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (campaign_id, digits, name, status, meta_message_id, error, _utc_now()),
+            )
+            if status == "sent":
+                conn.execute(
+                    "UPDATE campaigns SET sent_count = sent_count + 1, updated_at = ? WHERE id = ?",
+                    (_utc_now(), campaign_id),
+                )
+            elif status == "failed":
+                conn.execute(
+                    "UPDATE campaigns SET failed_count = failed_count + 1, updated_at = ? WHERE id = ?",
+                    (_utc_now(), campaign_id),
+                )
+            elif status.startswith("skipped"):
+                conn.execute(
+                    "UPDATE campaigns SET skipped_count = skipped_count + 1, updated_at = ? WHERE id = ?",
+                    (_utc_now(), campaign_id),
+                )
+
+    def finish_campaign(self, campaign_id: str, status: str = "completed") -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE campaigns SET status = ?, updated_at = ? WHERE id = ?",
+                (status, _utc_now(), campaign_id),
+            )
+
+    def get_campaign(self, campaign_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            msgs = conn.execute(
+                "SELECT phone, name, status, meta_message_id, error, created_at "
+                "FROM campaign_messages WHERE campaign_id = ? ORDER BY id DESC LIMIT 200",
+                (campaign_id,),
+            ).fetchall()
+            item["recent_messages"] = [dict(m) for m in msgs]
+            return item
+
+    def list_campaigns(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM campaigns ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def count_marketing_sent_last_24h(self) -> int:
+        from datetime import timedelta
+
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM campaign_messages WHERE status = 'sent' AND created_at >= ?",
+                (cutoff,),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0

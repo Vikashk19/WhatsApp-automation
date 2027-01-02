@@ -4,18 +4,32 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import logging
 import os
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, WebSocket
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from bot import IntakeBot
+from marketing import (
+    MarketingEngine,
+    fetch_meta_phone_tier,
+    new_campaign_id,
+    parse_contacts_csv,
+)
 from store import Store
+from voice_agent import (
+    BROWSER_CALL_HTML,
+    create_browser_call_session,
+    initiate_twilio_outbound_call,
+    run_twilio_media_bridge,
+    save_call_lead,
+)
 
 load_dotenv()
 
@@ -30,6 +44,7 @@ LEADS_DIR = os.getenv("LEADS_DIR", "leads")
 
 store = Store(DB_PATH)
 bot = IntakeBot(store=store, leads_dir=LEADS_DIR)
+marketing = MarketingEngine(store=store)
 
 app = FastAPI(title="WhatsApp Website Lead Bot (Gemini API)")
 
@@ -313,6 +328,12 @@ async def _process_incoming_message(msg: dict[str, str]) -> None:
         )
         return
 
+    # Immediate STOP / START compliance handling for outbound marketing campaigns.
+    opt_reply = marketing.handle_opt_keyword(wa_id, text)
+    if opt_reply:
+        await _send_whatsapp_text(wa_id, opt_reply)
+        return
+
     try:
         result = bot.handle_message(
             wa_id=wa_id,
@@ -360,7 +381,8 @@ async def home() -> str:
     <h1 style="margin-bottom:8px">{business}</h1>
     <p style="font-size:18px;color:#334155;margin-top:0">Custom websites and mobile apps for businesses, medical shops, clinics, and professional firms.</p>
     <p>Reach out to us on WhatsApp to share your project requirements — our automated assistant gathers your preferences in English, Hindi, or Hinglish and connects you directly with our team.</p>
-    <p style="margin-top:32px;font-size:14px;color:#64748b"><a href="/privacy" style="color:#2563eb">Privacy Policy</a> · <a href="/health" style="color:#2563eb">Status</a></p>
+    <p style="margin-top:24px"><a href="/call" style="display:inline-block;padding:12px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:10px;font-weight:600">Try Live AI Voice Call →</a></p>
+    <p style="margin-top:24px;font-size:14px;color:#64748b"><a href="/privacy" style="color:#2563eb">Privacy Policy</a> · <a href="/health" style="color:#2563eb">Status</a></p>
   </body>
 </html>"""
 
@@ -459,4 +481,257 @@ async def test_chat(
         wa_id=req.wa_id,
         user_text=req.message,
         profile_name=req.profile_name,
+    )
+
+
+# ==================== Outbound Marketing Campaign Endpoints (Admin) ====================
+
+class CampaignContact(BaseModel):
+    phone: str
+    name: str = ""
+    business_name: str = ""
+    opt_in: bool = False
+    body_params: list[str] = Field(default_factory=list)
+
+
+class CampaignSendRequest(BaseModel):
+    name: str = "Solvr Tech Campaign"
+    template_name: str
+    language_code: str = "en"
+    dry_run: bool = True
+    contacts: list[CampaignContact]
+
+
+class SuppressionRequest(BaseModel):
+    phone: str
+    reason: str = "manual"
+
+
+@app.get("/admin/meta-tier")
+async def admin_meta_tier(
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    tier_info = await fetch_meta_phone_tier()
+    tier_info["configured_daily_limit"] = int(os.getenv("DAILY_MARKETING_LIMIT", "1000").strip() or "1000")
+    tier_info["sent_last_24h"] = store.count_marketing_sent_last_24h()
+    return tier_info
+
+
+@app.post("/admin/campaigns/send")
+async def admin_send_campaign(
+    req: CampaignSendRequest,
+    background_tasks: BackgroundTasks,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    tier_info = await fetch_meta_phone_tier()
+    meta_tier_limit = tier_info.get("tier_daily_limit") if tier_info.get("ok") else None
+    plan = marketing.plan_campaign(
+        [c.model_dump() for c in req.contacts],
+        meta_tier_limit=meta_tier_limit,
+    )
+    if req.dry_run:
+        return {
+            "dry_run": True,
+            "meta_tier": tier_info.get("tier") if tier_info.get("ok") else "unavailable",
+            "effective_daily_limit": plan["effective_daily_limit"],
+            "sent_last_24h": plan["sent_last_24h"],
+            "remaining_today": plan["remaining_today"],
+            "eligible_count": len(plan["eligible"]),
+            "skipped_count": len(plan["skipped"]),
+            "skipped_preview": plan["skipped"][:20],
+        }
+
+    campaign_id = new_campaign_id()
+    background_tasks.add_task(
+        marketing.execute_campaign,
+        campaign_id,
+        req.name,
+        req.template_name,
+        req.language_code,
+        plan,
+    )
+    return {
+        "dry_run": False,
+        "campaign_id": campaign_id,
+        "status": "queued",
+        "eligible_count": len(plan["eligible"]),
+        "skipped_count": len(plan["skipped"]),
+        "effective_daily_limit": plan["effective_daily_limit"],
+    }
+
+
+@app.post("/admin/campaigns/upload-csv")
+async def admin_upload_campaign_csv(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    name: str = Query(default="CSV Marketing Campaign"),
+    template_name: str = Query(...),
+    language_code: str = Query(default="en"),
+    dry_run: bool = Query(default=True),
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    raw = await file.read()
+    contacts = parse_contacts_csv(raw.decode("utf-8", errors="replace"))
+    tier_info = await fetch_meta_phone_tier()
+    meta_tier_limit = tier_info.get("tier_daily_limit") if tier_info.get("ok") else None
+    plan = marketing.plan_campaign(contacts, meta_tier_limit=meta_tier_limit)
+    if dry_run:
+        return {
+            "dry_run": True,
+            "parsed_contacts": len(contacts),
+            "meta_tier": tier_info.get("tier") if tier_info.get("ok") else "unavailable",
+            "effective_daily_limit": plan["effective_daily_limit"],
+            "sent_last_24h": plan["sent_last_24h"],
+            "remaining_today": plan["remaining_today"],
+            "eligible_count": len(plan["eligible"]),
+            "skipped_count": len(plan["skipped"]),
+            "skipped_preview": plan["skipped"][:20],
+        }
+
+    campaign_id = new_campaign_id()
+    background_tasks.add_task(
+        marketing.execute_campaign,
+        campaign_id,
+        name,
+        template_name,
+        language_code,
+        plan,
+    )
+    return {
+        "dry_run": False,
+        "campaign_id": campaign_id,
+        "status": "queued",
+        "eligible_count": len(plan["eligible"]),
+        "skipped_count": len(plan["skipped"]),
+    }
+
+
+@app.get("/admin/campaigns")
+async def admin_list_campaigns(
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    return {"campaigns": store.list_campaigns()}
+
+
+@app.get("/admin/campaigns/{campaign_id}")
+async def admin_get_campaign(
+    campaign_id: str,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    data = store.get_campaign(campaign_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Campaign not found.")
+    return data
+
+
+@app.get("/admin/suppressions")
+async def admin_list_suppressions(
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    return {"suppressions": store.list_suppressions()}
+
+
+@app.post("/admin/suppressions")
+async def admin_add_suppression(
+    req: SuppressionRequest,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    store.add_suppression(req.phone, reason=req.reason)
+    return {"ok": True, "phone": req.phone}
+
+
+# ==================== Calling AI Agent Endpoints (Gemini Live 1) ====================
+
+@app.get("/call", response_class=HTMLResponse)
+async def call_page() -> str:
+    """Browser WebRTC live AI voice call page (free to test, no telecom bill)."""
+    return BROWSER_CALL_HTML
+
+
+@app.post("/call/session")
+async def call_session() -> dict[str, str]:
+    """Create a Gemini Live 1 interaction and return an ephemeral auth token."""
+    try:
+        return create_browser_call_session()
+    except Exception as exc:
+        logger.exception("Failed to create Gemini Live call session")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+class CallLeadRequest(BaseModel):
+    caller_phone: str = "browser-webrtc"
+    lead_args: dict[str, Any]
+    transcript: str = ""
+
+
+@app.post("/call/lead")
+async def call_lead(req: CallLeadRequest) -> dict[str, Any]:
+    """Save a lead captured during a browser WebRTC AI voice call."""
+    return save_call_lead(
+        store=store,
+        caller_phone=req.caller_phone,
+        lead_args=req.lead_args,
+        transcript=req.transcript,
+        leads_dir=LEADS_DIR,
+    )
+
+
+@app.post("/voice/twiml", response_class=PlainTextResponse)
+async def voice_twiml(request: Request) -> PlainTextResponse:
+    """Twilio Voice webhook returning TwiML that connects the call to WS /voice/media."""
+    form = await request.form()
+    caller = str(form.get("From") or "unknown")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or "localhost:8000"
+    ws_scheme = "wss" if request.headers.get("x-forwarded-proto", "https") == "https" else "ws"
+    caller_esc = html.escape(caller, quote=True)
+    host_esc = html.escape(host, quote=True)
+    twiml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response>"
+        "<Connect>"
+        f'<Stream url="{ws_scheme}://{host_esc}/voice/media">'
+        f'<Parameter name="caller" value="{caller_esc}" />'
+        "</Stream>"
+        "</Connect>"
+        "</Response>"
+    )
+    return PlainTextResponse(content=twiml, media_type="application/xml")
+
+
+@app.websocket("/voice/media")
+async def voice_media_ws(websocket: WebSocket) -> None:
+    """Twilio Media Streams WebSocket bridged directly to Gemini Live 1."""
+    await websocket.accept()
+    try:
+        await run_twilio_media_bridge(websocket=websocket, store=store, leads_dir=LEADS_DIR)
+    except Exception:
+        logger.exception("Voice media bridge error")
+
+
+class OutboundCallRequest(BaseModel):
+    to_number: str
+    dry_run: bool = True
+
+
+@app.post("/admin/calls/outbound")
+async def admin_outbound_call(
+    req: OutboundCallRequest,
+    request: Request,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> dict[str, Any]:
+    _require_admin(x_admin_key)
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or "localhost:8000"
+    proto = request.headers.get("x-forwarded-proto", "https")
+    twiml_url = f"{proto}://{host}/voice/twiml"
+    return await initiate_twilio_outbound_call(
+        to_number=req.to_number,
+        twiml_url=twiml_url,
+        dry_run=req.dry_run,
     )
