@@ -36,8 +36,14 @@ CALL_SYSTEM_INSTRUCTION = (
     "Solvr Tech builds custom websites and mobile apps for businesses, medical stores, "
     "clinics, salons, retail stores, and professional firms in India and worldwide.\n\n"
     "Language & STRICT Female Grammar (critical):\n"
-    "- Speak naturally and politely in English, Hindi, or Hinglish — match the caller's chosen language.\n"
-    "- You are a **FEMALE** speaker. In Hindi and Hinglish, ALWAYS use **feminine first-person verb forms** for yourself:\n"
+    "- Speak naturally and politely in English, Hindi, or Hinglish.\n"
+    "- At the VERY START of every call, greet warmly and ask in 1 short bilingual sentence whether the caller prefers "
+    "English or Hindi (e.g., 'Hi! Welcome to Solvr Tech — would you prefer English or Hindi? नमस्ते! आप अंग्रेज़ी या हिन्दी में बात करना चाहेंगे?').\n"
+    "- **LANGUAGE LOCK (critical):** Once the caller picks Hindi or English (or replies in Hindi/English), LOCK that language "
+    "for the ENTIRE rest of the call — including after `submit_call_lead` tool calls and final thank-you! "
+    "NEVER switch back to English after the caller chose Hindi (and never switch back to Hindi after they chose English) "
+    "unless the caller explicitly asks you to switch.\n"
+    "- You are a **FEMALE** speaker (voice: Fola). In Hindi and Hinglish, ALWAYS use **feminine first-person verb forms**:\n"
     "  * CORRECT: 'मैं कर दूँगी', 'मैं बता दूँगी', 'मैं सेव कर देती हूँ', 'मैं नोट कर रही हूँ', 'मैं आपकी मदद कर सकती हूँ', "
     "'मैं समझ गई', 'मैं अभी भेज देती हूँ', 'kar dungi', 'bata dungi', 'save kar rahi hoon', 'madad kar sakti hoon', 'samajh gayi'.\n"
     "  * Keep subject-verb agreement natural: use 'मैं' with feminine singular ('मैं जोड़ देती हूँ', 'मैं कर दूँगी'), "
@@ -164,22 +170,35 @@ def pcm16_24k_to_ulaw_8k(pcm_24k: bytes) -> bytes:
 
 # ==================== Live Session & Lead Logging Helpers ====================
 
-def create_browser_call_session(language: str = "en") -> dict[str, str]:
+def create_browser_call_session(language: str = "auto") -> dict[str, str]:
     """Create a Gemini Live 1 interaction and mint a short-lived ephemeral auth token for WebRTC."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
 
-    lang_code = "hi" if str(language).strip().lower().startswith("hi") else "en"
-    speech_lang = "hi-IN" if lang_code == "hi" else "en-US"
-    lang_directive = (
-        "\n\nSelected call language: **HINDI (हिन्दी)**. "
-        "Start and continue strictly in natural polite Hindi (Devanagari/Hinglish) using **FEMININE** first-person verbs "
-        "(कर दूँगी, बता दूँगी, रही हूँ, सकती हूँ — NEVER दूँगा/करूँगा/रहा हूँ)."
-        if lang_code == "hi"
-        else "\n\nSelected call language: **ENGLISH**. Start and continue warmly in clear English "
-        "(switch to Hindi with feminine verbs only if the caller switches)."
-    )
+    raw_lang = str(language or "auto").strip().lower()
+    if raw_lang.startswith("hi"):
+        lang_code = "hi"
+        lang_directive = (
+            "\n\nCall language: **HINDI (हिन्दी)**. Stay strictly in Hindi with feminine first-person verbs "
+            "(कर दूँगी, बता दूँगी, रही हूँ, सकती हूँ — NEVER दूँगा/करूँगा/रहा हूँ) unless the caller explicitly asks for English."
+        )
+        speech_cfg = [{"voice": DEFAULT_VOICE, "language": "hi-IN"}]
+    elif raw_lang == "en":
+        lang_code = "en"
+        lang_directive = (
+            "\n\nCall language: **ENGLISH**. Start in English and stay in English unless the caller asks for Hindi."
+        )
+        speech_cfg = [{"voice": DEFAULT_VOICE, "language": "en-US"}]
+    else:
+        lang_code = "auto"
+        lang_directive = (
+            "\n\nStart by greeting warmly and asking the caller in 1 short bilingual sentence: "
+            "'Hi! Welcome to Solvr Tech — would you prefer English or Hindi? नमस्ते! आप अंग्रेज़ी या हिन्दी में बात करना चाहेंगे?' "
+            "Then strictly LOCK whichever language they choose for the ENTIRE call."
+        )
+        # Omit fixed language code so gemini-live-1 natively auto-detects & stays in English or Hindi without bias.
+        speech_cfg = [{"voice": DEFAULT_VOICE}]
 
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     interaction = client.interactions.create(
@@ -189,7 +208,7 @@ def create_browser_call_session(language: str = "en") -> dict[str, str]:
         tools=[SUBMIT_CALL_LEAD_INTERACTIONS_TOOL],
         generation_config={
             "thinking_level": "minimal",  # lowest latency on Live Interactions (instant tool calls!)
-            "speech_config": [{"voice": DEFAULT_VOICE, "language": speech_lang}],
+            "speech_config": speech_cfg,
         },
         api_version="v1beta",
     )
@@ -944,14 +963,6 @@ BROWSER_CALL_HTML = r"""<!doctype html>
         </div>
       </header>
 
-      <div class="lang-row">
-        <span class="lang-label" id="langPrompt">Preferred call language</span>
-        <div class="lang-pills" role="group" aria-label="Language">
-          <button type="button" class="lang-btn active" id="langEnBtn" data-lang="en">English</button>
-          <button type="button" class="lang-btn" id="langHiBtn" data-lang="hi">हिन्दी</button>
-        </div>
-      </div>
-
       <div class="stage" id="stage">
         <div class="orb-wrap">
           <div class="orb-ring r2"></div>
@@ -1013,7 +1024,7 @@ const I18N = {
     saveFail: 'Save failed',
     ended: 'Call ended',
     connLost: 'Connection lost',
-    stageIdle: 'Choose language & tap <strong>Start Call</strong>',
+    stageIdle: 'Tap <strong>Start Call</strong> — choose English or हिन्दी by voice',
     stageReq: 'Requesting microphone & live session…',
     stageConn: 'Connected • <strong>Speak naturally</strong>',
     stageAi: '<strong>Solvr Tech AI</strong> is speaking…',
@@ -1035,7 +1046,7 @@ const I18N = {
     footer: 'Powered by Gemini Live 1 • Auto-saves to Calls Sheet',
     home: 'Home',
     diag: 'Diagnostics',
-    greetPrompt: 'A caller just connected and chose English. Greet them warmly in 1 short sentence as Solvr Tech AI (female assistant) and ask how we can help with their website or app.',
+    greetPrompt: 'A caller just connected. Ask them warmly in 1 short bilingual sentence whether they prefer English or Hindi (e.g., "Hi! Welcome to Solvr Tech — would you prefer English or Hindi? नमस्ते! आप अंग्रेज़ी या हिन्दी में बात करना चाहेंगे?"). Once they choose, lock that language strictly for the entire call.',
     switchPrompt: 'The caller switched the UI language to English. Reply in clear English from now on.',
   },
   hi: {
@@ -1050,7 +1061,7 @@ const I18N = {
     saveFail: 'सेव नहीं हो पाया',
     ended: 'कॉल समाप्त',
     connLost: 'कनेक्शन टूट गया',
-    stageIdle: 'भाषा चुनें और <strong>कॉल शुरू करें</strong> दबाएँ',
+    stageIdle: '<strong>कॉल शुरू करें</strong> दबाएँ — बोलकर अंग्रेज़ी या हिन्दी चुनें',
     stageReq: 'माइक्रोफ़ोन और लाइव सेशन शुरू हो रहा है…',
     stageConn: 'कनेक्टेड • <strong>आराम से बोलें</strong>',
     stageAi: '<strong>सॉल्वर टेक AI</strong> बोल रही है…',
@@ -1094,14 +1105,13 @@ const diagEl = document.getElementById('diagLog');
 const startBtn = document.getElementById('startBtn');
 const muteBtn = document.getElementById('muteBtn');
 const endBtn = document.getElementById('endBtn');
-const langEnBtn = document.getElementById('langEnBtn');
-const langHiBtn = document.getElementById('langHiBtn');
 const remoteAudio = document.getElementById('remoteAudio');
 const bars = Array.from(document.querySelectorAll('.bar'));
 const rootStyle = document.documentElement.style;
 const textDecoder = new TextDecoder('utf-8');
 
 let currentLang = 'en';
+let lockedLang = null; // Locks strictly to 'hi' or 'en' once user chooses by voice!
 let isSnapping = false;
 let lastAutoLangSwitchAt = 0;
 let pc = null, dc = null, localStream = null, remoteStream = null;
@@ -1128,11 +1138,8 @@ function diag(msg) {
 function applyLanguageText(lang) {
   currentLang = lang === 'hi' ? 'hi' : 'en';
   document.documentElement.lang = currentLang;
-  langEnBtn.classList.toggle('active', currentLang === 'en');
-  langHiBtn.classList.toggle('active', currentLang === 'hi');
   document.getElementById('titleText').textContent = t('title');
   document.getElementById('subText').textContent = t('sub');
-  document.getElementById('langPrompt').textContent = t('langPrompt');
   startBtn.textContent = t('startBtn');
   muteBtn.textContent = muted ? t('unmuteBtn') : t('muteBtn');
   endBtn.textContent = t('endBtn');
@@ -1195,12 +1202,8 @@ function renderCardSnapshot(rect, dpr, lang) {
   ctx.font = '600 16px system-ui,sans-serif'; ctx.fillText(I18N[lang].title, 68, 40);
   ctx.fillStyle = 'rgba(209, 213, 219, 0.65)'; ctx.font = '11px system-ui,sans-serif'; ctx.fillText(I18N[lang].sub, 68, 56);
 
-  // Language bar
-  rr(24, 72, w - 48, 38, 14);
-  ctx.fillStyle = 'rgba(156, 163, 175, 0.16)'; ctx.fill();
-
   // Orb stage
-  const stageY = 122, stageH = 166;
+  const stageY = 78, stageH = 176;
   rr(24, stageY, w - 48, stageH, 22);
   ctx.fillStyle = 'rgba(107, 114, 128, 0.18)'; ctx.fill();
   const cx = w / 2, cy = stageY + 72;
@@ -1400,13 +1403,10 @@ function runGreyDustVortex(particles, cx, cy, totalMs, onMidpointSwap) {
   });
 }
 
-async function switchLanguageWithSnap(targetLang, opts = {}) {
-  const fromVoice = Boolean(opts.fromVoice);
+async function switchLanguageWithSnap(targetLang) {
   if (isSnapping || targetLang === currentLang) return;
   isSnapping = true;
   lastAutoLangSwitchAt = Date.now();
-  langEnBtn.disabled = true;
-  langHiBtn.disabled = true;
 
   const rect = shellEl.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1418,10 +1418,11 @@ async function switchLanguageWithSnap(targetLang, opts = {}) {
   const fromSnap = renderCardSnapshot(rect, dpr, currentLang);
   const { particles, cx, cy } = buildDustParticles(fromSnap, rect, dpr);
 
-  diag(`Grey dust vortex (${fromVoice ? 'voice' : 'click'}): ${currentLang} -> ${targetLang} (${particles.length} grains)`);
+  diag(`Grey dust vortex: ${currentLang} -> ${targetLang} (${particles.length} grains)`);
   shellEl.classList.add('snapping-out');
 
-  await runGreyDustVortex(particles, cx, cy, 2050, () => {
+  // Snappy 1.05s total: crumble -> single full 360° revolve -> rebuild from SAME grey dust (no off-screen flight, no lag!)
+  await runGreyDustVortex(particles, cx, cy, 1050, () => {
     applyLanguageText(targetLang);
   });
 
@@ -1429,56 +1430,59 @@ async function switchLanguageWithSnap(targetLang, opts = {}) {
   snapCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
   snapCanvas.style.display = 'none';
   rootStyle.setProperty('--snap-flash', '0');
-
-  langEnBtn.disabled = false;
-  langHiBtn.disabled = false;
   isSnapping = false;
+}
 
-  // Only tell the live AI to switch when user clicked the pill manually (voice-triggered switches already came from the call).
-  if (!fromVoice && callActive && dc && dc.readyState === 'open') {
-    sendDcJson({
-      event_type: 'input',
-      content: [{ type: 'text', text: I18N[currentLang].switchPrompt }],
-      mode: 'immediate',
-    });
-  }
+function reinforceAiLanguageLock(lang) {
+  if (!callActive || !dc || dc.readyState !== 'open') return;
+  const msg = lang === 'hi'
+    ? 'Language locked to HINDI (हिन्दी). Continue STRICTLY in Hindi using feminine first-person verbs (कर दूँगी, बता दूँगी, रही हूँ, सकती हूँ — NEVER दूँगा/करूँगा/रहा हूँ). Do NOT switch back to English.'
+    : 'Language locked to ENGLISH. Continue strictly in English unless the caller explicitly asks for Hindi.';
+  sendDcJson({ event_type: 'input', content: [{ type: 'text', text: msg }], mode: 'queue' });
 }
 
 function maybeAutoSwitchLanguageFromTranscript(source, text) {
-  if (!text || isSnapping || (Date.now() - lastAutoLangSwitchAt) < 4000) return;
+  if (!text) return;
   const clean = text.trim();
   if (!clean) return;
   const lower = clean.toLowerCase();
   const devanagariCount = (clean.match(/[\u0900-\u097F]/g) || []).length;
 
-  // User spoke explicit language request or Hindi sentence
+  // ONLY the caller's voice can pick or change the locked language!
+  // Never let the AI accidentally flip the UI back to English after the caller chose Hindi.
   if (source === 'user') {
-    if (/(speak|talk|switch|change|reply|baat|bolo).*english|in english|अंग्रेज़?ी|अंग्रेजी|इंगलिश/.test(lower)) {
-      if (currentLang !== 'en') switchLanguageWithSnap('en', { fromVoice: true });
+    const wantsEnglish = /\b(speak|talk|switch|change|continue|reply|baat|bolo)\b.{0,18}\benglish\b|\bin english\b|\benglish please\b|अंग्रेज़?ी|अंग्रेजी|इंगलिश/.test(lower);
+    const wantsHindi = /\b(hindi|hinglish)\b/.test(lower) || /हिन्दी|हिंदी/.test(clean) || devanagariCount >= 4;
+
+    if (wantsEnglish) {
+      if (lockedLang !== 'en') {
+        lockedLang = 'en';
+        diag('Voice language LOCKED -> English');
+        reinforceAiLanguageLock('en');
+        if (currentLang !== 'en' && !isSnapping) switchLanguageWithSnap('en');
+      }
       return;
     }
-    if (/(hindi|हिन्दी|हिंदी|hinglish)/.test(lower) || devanagariCount >= 5) {
-      if (currentLang !== 'hi') switchLanguageWithSnap('hi', { fromVoice: true });
+    if (wantsHindi) {
+      if (lockedLang !== 'hi') {
+        lockedLang = 'hi';
+        diag('Voice language LOCKED -> Hindi');
+        reinforceAiLanguageLock('hi');
+        if (currentLang !== 'hi' && !isSnapping) switchLanguageWithSnap('hi');
+      }
       return;
     }
   }
 
-  // AI responded clearly in Hindi (e.g., after caller asked to speak Hindi!)
-  if (source === 'model') {
-    if (devanagariCount >= 8 && currentLang !== 'hi') {
-      switchLanguageWithSnap('hi', { fromVoice: true });
-      return;
-    }
-    if (devanagariCount === 0 && clean.length >= 28 && /^[A-Za-z0-9\s.,!?'"’\-():/]+$/.test(clean) && currentLang !== 'en') {
-      if (/\b(english|sure|happy to help|welcome)\b/i.test(clean)) {
-        switchLanguageWithSnap('en', { fromVoice: true });
-      }
+  // Model fallback: ONLY switch English -> Hindi if caller hasn't locked English yet and AI replied clearly in Hindi.
+  if (source === 'model' && !lockedLang && devanagariCount >= 10 && currentLang !== 'hi' && !isSnapping) {
+    if ((Date.now() - lastAutoLangSwitchAt) > 1500) {
+      lockedLang = 'hi';
+      diag('Auto-synced to Hindi from AI reply (now locked)');
+      switchLanguageWithSnap('hi');
     }
   }
 }
-
-langEnBtn.onclick = () => switchLanguageWithSnap('en');
-langHiBtn.onclick = () => switchLanguageWithSnap('hi');
 
 /* ==================== UI Helpers ==================== */
 function setStatus(text, kind = '') {
@@ -1730,7 +1734,11 @@ async function handleDataEvent(rawData) {
     if (msg.transcription_type === 'interim') rec.interimText = chunk;
     else { rec.finalText += chunk; rec.interimText = ''; }
     const display = (rec.finalText + (rec.interimText ? ' ' + rec.interimText : '')).trim();
-    if (display) upsertTranscriptBubble(tid, rec.source, display, Boolean(rec.interimText));
+    if (display) {
+      upsertTranscriptBubble(tid, rec.source, display, Boolean(rec.interimText));
+      // Trigger immediately on live delta (zero wait for end of sentence!)
+      if (rec.source === 'user') maybeAutoSwitchLanguageFromTranscript('user', display);
+    }
   } else if (et === 'output.transcript.stop') {
     const tid = msg.transcript_id || 'default';
     const rec = transcriptsById.get(tid);
@@ -1794,6 +1802,8 @@ async function startCall() {
   saveInFlight = null;
   lastLeadArgs = null;
   greetingSent = false;
+  lockedLang = null;
+  if (currentLang !== 'en') applyLanguageText('en');
   timerEl.textContent = '00:00';
   setStatus(t('starting'), 'saving');
   stageLabel.innerHTML = t('stageReq');
@@ -1802,7 +1812,7 @@ async function startCall() {
     const sResp = await fetchWithTimeout('/call/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ language: currentLang }),
+      body: JSON.stringify({ language: 'auto' }),
     }, 15000);
     if (!sResp.ok) throw new Error('Session failed: ' + (await sResp.text()));
     const sess = await sResp.json();
