@@ -24,6 +24,7 @@ from google import genai
 from google.genai import types
 
 from notifier import notify_team_of_lead
+from phone_utils import validate_indian_mobile
 from store import Store
 
 logger = logging.getLogger(__name__)
@@ -70,11 +71,17 @@ CALL_SYSTEM_INSTRUCTION = (
     "  * Hospital / in-patient pharmacies must also display manufacturer, brand, generic name, PTR (Price to Retailer), and PTC (Price to Consumer).\n"
     "  * Solvr Tech builds all of these features inside one ready website. Note accurately it's a public transparency website "
     "(separate from e-pharmacy delivery rules) and suggest confirming exact local format with their district Drug Inspector.\n\n"
-    "Saving Rule:\n"
-    "- Once you have collected the caller's details (or they ask you to save), do ONE brief recap confirming the exact name, business, city, "
-    "project type, and phone/email. Ask once: 'क्या मैं यह जानकारी सेव कर दूँ?' / 'Shall I save this now?'\n"
+    "Saving Rule & Strict Indian Phone Validation (CRITICAL):\n"
+    "- When asking for the caller's phone number, ask for a **valid 10-digit Indian mobile number** (starting with 6, 7, 8, or 9).\n"
+    "- **NEVER accept** invalid or fake numbers such as `12345678910` (11 digits), `0000000000` (10 zeros), `1111111111` (10 ones), "
+    "`9999999999`, `1234567890`, `9876543210`, numbers starting with `0–5`, fewer/more than 10 digits, or non-numeric words/random text.\n"
+    "- If the caller gives an invalid/fake number, politely ask them again in their locked language for a real 10-digit Indian mobile number starting with 6, 7, 8, or 9.\n"
+    "- Once you have valid details (including a real 10-digit Indian mobile number), do ONE brief recap confirming the exact name, business, city, "
+    "project type, and phone number. Ask once: 'क्या मैं यह जानकारी सेव कर दूँ?' / 'Shall I save this now?'\n"
     "- The instant they confirm ('yes' / 'haan' / 'ji' / 'ok' / 'save'), **CALL `submit_call_lead` IMMEDIATELY** with ALL gathered details "
-    "in clean English fields (never omit phone, city, business name, or features!). Wait for the tool response, confirm it is saved, and thank them warmly.\n"
+    "in clean English fields (put the exact 10-digit mobile number in `contact_phone`). If the tool returns `invalid_phone`, politely tell the caller "
+    "the number is invalid and ask for a valid 10-digit Indian mobile number starting with 6–9 before calling `submit_call_lead` again.\n"
+    "- Wait for the tool response confirming `sheet_sent: true`, confirm it is saved, and thank them warmly.\n"
     "Never invent exact fixed pricing or guaranteed delivery dates."
 )
 
@@ -275,9 +282,35 @@ def save_call_lead(
     transcript: str = "",
     leads_dir: str = "leads",
     channel: str = "Browser WebRTC",
+    is_fallback: bool = False,
 ) -> dict[str, Any]:
-    """Persist an AI phone/browser call lead into SQLite and the dedicated AI Call Leads Sheet."""
-    wa_id = f"CALL-{caller_phone or 'browser'}"
+    """Persist an AI phone/browser call lead into SQLite and the Calls Sheet.
+
+    When is_fallback=False (live tool submission), strictly validates contact_phone
+    against the Indian 10-digit mobile numbering plan before saving.
+    """
+    raw_phone = str(lead_args.get("contact_phone") or "").strip()
+    fallback_phone = str(caller_phone or "").strip()
+    candidate_phone = raw_phone or ("" if fallback_phone in {"", "browser-webrtc", "browser-webrtc-test", "unknown"} else fallback_phone)
+    phone_check = validate_indian_mobile(candidate_phone)
+
+    if not is_fallback and not phone_check["valid"]:
+        logger.warning(
+            "Rejected invalid phone on submit_call_lead: raw=%r reason=%s",
+            candidate_phone,
+            phone_check["reason"],
+        )
+        return {
+            "status": "invalid_phone",
+            "lead_id": None,
+            "dedicated_sheet_sent": False,
+            "sheet_sent": False,
+            "error": phone_check["reason"],
+            "message": phone_check["message"],
+        }
+
+    verified_phone = phone_check["e164"] if phone_check["valid"] else "INVALID / NOT PROVIDED"
+    wa_id = f"CALL-{verified_phone if phone_check['valid'] else (fallback_phone or 'browser')}"
     features_list = list(lead_args.get("required_features") or [])
     if isinstance(features_list, str):
         features_list = [f.strip() for f in features_list.split(",") if f.strip()]
@@ -286,7 +319,7 @@ def save_call_lead(
         "business_name": str(lead_args.get("business_name") or ""),
         "business_type": str(lead_args.get("business_type") or ""),
         "location": str(lead_args.get("location") or ""),
-        "contact_email": str(lead_args.get("contact_email") or lead_args.get("contact_phone") or caller_phone),
+        "contact_email": str(lead_args.get("contact_email") or verified_phone),
         "website_goal": str(lead_args.get("project_type") or "Website / App Inquiry (AI Call)"),
         "pages_needed": [],
         "required_features": features_list,
@@ -311,7 +344,7 @@ def save_call_lead(
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "call_id": call_id,
         "channel": channel,
-        "caller_phone": str(lead_args.get("contact_phone") or caller_phone or ""),
+        "caller_phone": verified_phone,
         "client_name": summary_dict["client_name"],
         "business_name": summary_dict["business_name"],
         "business_type": summary_dict["business_type"],
@@ -478,7 +511,7 @@ async def run_twilio_media_bridge(
                                     leads_dir=leads_dir,
                                     channel="Phone Call (Twilio)",
                                 )
-                                lead_saved = True
+                                lead_saved = bool(result.get("sheet_sent") or result.get("status") == "saved")
                             else:
                                 result = {"error": f"Unknown tool: {fc.name}"}
                             fn_responses.append(
@@ -539,6 +572,7 @@ async def run_twilio_media_bridge(
                     transcript="\n".join(transcript_lines),
                     leads_dir=leads_dir,
                     channel="Phone Call (Twilio)",
+                    is_fallback=True,
                 )
 
 
@@ -1633,6 +1667,7 @@ async function saveLeadToServer(rawArgs, opts = {}) {
     channel: 'Browser WebRTC',
     lead_args: args,
     transcript: lines.join('\n'),
+    is_fallback: Boolean(opts.isFallback),
   };
 
   setStatus(t('saving'), 'saving');
@@ -1653,6 +1688,14 @@ async function saveLeadToServer(rawArgs, opts = {}) {
       try { data = JSON.parse(text); } catch { data = { raw: text }; }
       diag(`/call/lead #${attempt}: HTTP ${resp.status} ${text.slice(0, 180)}`);
       if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      if (data.status === 'invalid_phone') {
+        const msg = currentLang === 'hi'
+          ? 'कृपया 6, 7, 8 या 9 से शुरू होने वाला सही 10 अंकों का भारतीय मोबाइल नंबर बताएँ।'
+          : (data.message || 'Please provide a valid 10-digit Indian mobile number (starts with 6–9).');
+        setStatus(currentLang === 'hi' ? 'सही नंबर चाहिए' : 'Valid phone needed', 'saving');
+        setSaveBanner('saving', msg, false);
+        return { ok: false, invalidPhone: true, error: msg, data };
+      }
       if (data.sheet_sent) {
         leadSavedToSheet = true;
         const where = data.row ? `${data.sheet || 'Calls'} row ${data.row}` : (data.sheet || 'Calls');
@@ -1888,7 +1931,7 @@ async function endCall(resetStatus = true) {
     saveLeadToServer(lastLeadArgs || {
       project_type: 'Browser AI Call (Ended)',
       executive_summary: 'Call ended before final confirmation. Review full call transcript.',
-    }, { keepalive: true });
+    }, { keepalive: true, isFallback: true });
   } else if (saveInFlight) {
     diag('Awaiting in-flight save...');
     await saveInFlight.catch(() => {});
@@ -1932,6 +1975,7 @@ window.addEventListener('pagehide', () => {
         executive_summary: 'Caller closed the tab before confirmation. Review transcript.',
       },
       transcript: lines.join('\n'),
+      is_fallback: true,
     })], { type: 'application/json' });
     navigator.sendBeacon('/call/lead', blob);
   }

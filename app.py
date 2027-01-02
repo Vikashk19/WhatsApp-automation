@@ -686,6 +686,7 @@ class CallLeadRequest(BaseModel):
     channel: str = "Browser WebRTC"
     lead_args: dict[str, Any] | str = Field(default_factory=dict)
     transcript: str = ""
+    is_fallback: bool = False
 
 
 @app.post("/call/lead")
@@ -709,6 +710,7 @@ def call_lead(req: CallLeadRequest) -> dict[str, Any]:
         transcript=req.transcript,
         leads_dir=LEADS_DIR,
         channel=req.channel or "Browser WebRTC",
+        is_fallback=bool(req.is_fallback),
     )
 
 

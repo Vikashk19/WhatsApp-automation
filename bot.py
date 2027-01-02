@@ -10,6 +10,12 @@ from typing import Any
 from google import genai
 
 from notifier import notify_team_of_lead
+from phone_utils import (
+    extract_phone_candidates,
+    has_valid_email,
+    reject_message_for_lang,
+    validate_indian_mobile,
+)
 from store import Store
 
 SUBMIT_LEAD_TOOL: dict[str, Any] = {
@@ -868,8 +874,43 @@ class IntakeBot:
                 "email_sent": False,
             }
 
-        # Step 5: Customer sent their contact details -> summarize with Gemini & log to Google Sheet immediately.
+        # Step 5: Customer sent their contact details -> validate Indian phone number strictly before logging.
         if session.get("status") == "awaiting_contact":
+            candidates = extract_phone_candidates(cleaned)
+            valid_phones = [
+                validate_indian_mobile(tok) for tok in candidates
+            ]
+            has_valid_phone = any(res["valid"] for res in valid_phones)
+            has_invalid_phone_attempt = bool(candidates) and not has_valid_phone
+            email_ok = has_valid_email(cleaned)
+            confirms_same_wa = any(
+                k in cleaned.lower()
+                for k in ["same number", "this number", "whatsapp number", "isi number", "yahi number", "यही नंबर", "इसी नंबर"]
+            )
+            wa_phone_ok = validate_indian_mobile(wa_id)["valid"]
+
+            # Reject immediately if:
+            # - They typed a fake/invalid phone number (e.g. 12345678910, 0000000000, 1111111111, 5123456789)
+            # - OR they sent random non-numeric text with no valid phone, no valid email, and no "same WhatsApp number" confirmation
+            if has_invalid_phone_attempt or (not has_valid_phone and not email_ok and not (confirms_same_wa and wa_phone_ok)):
+                self.store.append_message(wa_id, "user", cleaned)
+                err_reply = reject_message_for_lang(language_code)
+                self.store.append_message(wa_id, "assistant", err_reply)
+                self.store.upsert_session(
+                    wa_id=wa_id,
+                    profile_name=profile_name,
+                    previous_interaction_id=None,
+                    status="awaiting_contact",
+                    language=language_code,
+                    service_type=service_type,
+                    q_index=q_index,
+                    answers_json=json.dumps(answers, ensure_ascii=False),
+                )
+                return {
+                    "reply": err_reply,
+                    "lead_submitted": False,
+                    "email_sent": False,
+                }
             just_submitted_contact = True
 
         self.store.append_message(wa_id, "user", cleaned)
