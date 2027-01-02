@@ -667,19 +667,32 @@ async def call_session() -> dict[str, str]:
 
 class CallLeadRequest(BaseModel):
     caller_phone: str = "browser-webrtc"
-    lead_args: dict[str, Any]
+    channel: str = "Browser WebRTC"
+    lead_args: dict[str, Any] | str = Field(default_factory=dict)
     transcript: str = ""
 
 
 @app.post("/call/lead")
-async def call_lead(req: CallLeadRequest) -> dict[str, Any]:
-    """Save a lead captured during a browser WebRTC AI voice call."""
+def call_lead(req: CallLeadRequest) -> dict[str, Any]:
+    """Save a lead captured during a browser WebRTC AI voice call (runs in worker thread)."""
+    import json as _json
+
+    args = req.lead_args
+    if isinstance(args, str):
+        try:
+            parsed = _json.loads(args)
+            args = parsed if isinstance(parsed, dict) else {"executive_summary": args}
+        except ValueError:
+            args = {"project_type": "Browser AI Call", "executive_summary": args}
+    if not isinstance(args, dict):
+        args = {}
     return save_call_lead(
         store=store,
         caller_phone=req.caller_phone,
-        lead_args=req.lead_args,
+        lead_args=args,
         transcript=req.transcript,
         leads_dir=LEADS_DIR,
+        channel=req.channel or "Browser WebRTC",
     )
 
 
